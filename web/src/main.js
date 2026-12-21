@@ -59,10 +59,11 @@ function readEvents() {
 
 const canvas = $('scene');
 const dpr = window.devicePixelRatio || 1;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 2, alpha: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(dpr, dpr >= 3 ? 1.75 : 2));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 1.5, alpha: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(dpr, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.autoUpdate = false; // refreshed only when something moves
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(32, 1, 0.5, 120);
@@ -352,12 +353,15 @@ function flyAway(id, to, { shrink = true, dur = 0.35, arc = 1.5 } = {}) {
   dying.push({ mesh: it.mesh, from: it.mesh.position.clone(), to: to.clone(), t: 0, dur, shrink, arc, s0: it.mesh.scale.x });
 }
 
+let moving = true;
 function updateItems(dt) {
+  moving = dying.length > 0 || !!drag;
   for (const [id, it] of items) {
     const m = it.mesh;
     if (drag && drag.id === id) continue;
-    m.position.lerp(it.target, 1 - Math.pow(0.0005, dt));
+    if (m.position.distanceToSquared(it.target) > 1e-5) { moving = true; m.position.lerp(it.target, 1 - Math.pow(0.0005, dt)); }
     if (it.pop < 1) {
+      moving = true;
       it.pop += dt * 3.2;
       const p = Math.min(1, Math.max(0, it.pop));
       m.scale.setScalar(Math.max(0.001, easeOutBack(p)));
@@ -950,7 +954,35 @@ function frame(now) {
   lidOpen = Math.max(0, lidOpen - dt * 2.5);
   trashLid.rotation.x = -lidOpen * 0.9;
   updateHud();
+  frameNo++;
+  if (moving || frameNo % 8 === 0) renderer.shadowMap.needsUpdate = true;
   renderer.render(scene, camera);
+  adapt(now, dt);
+}
+
+// Adaptive quality: if frames are slow, lower resolution, then drop shadows.
+let frameNo = 0, slowSince = 0, quality = 2, fpsEl = null, fpsAcc = 0, fpsN = 0;
+if (/[?&]fps/.test(location.search)) {
+  fpsEl = document.createElement('div');
+  fpsEl.style.cssText = 'position:fixed;left:6px;bottom:6px;background:#0008;color:#fff;font:12px monospace;padding:3px 6px;border-radius:6px;z-index:9';
+  document.body.appendChild(fpsEl);
+}
+function adapt(now, dt) {
+  if (fpsEl) {
+    fpsAcc += dt; fpsN++;
+    if (fpsAcc > 0.5) { fpsEl.textContent = `${(fpsN / fpsAcc).toFixed(0)} fps q${quality}`; fpsAcc = 0; fpsN = 0; }
+  }
+  if (!document.hasFocus() || quality === 0) { slowSince = 0; return; }
+  if (dt > 0.028) {
+    if (!slowSince) slowSince = now;
+    if (now - slowSince > 1500) {
+      slowSince = 0;
+      quality--;
+      if (quality === 1) renderer.setPixelRatio(Math.min(1, renderer.getPixelRatio() * 0.75));
+      if (quality === 0) { renderer.shadowMap.enabled = false; scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; }); }
+      layout();
+    }
+  } else slowSince = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -969,4 +1001,4 @@ document.body.classList.add('ready');
 requestAnimationFrame(frame);
 
 // Small hook for automated checks.
-window.__gm = { X, items, cust, KINDS, trashScreen: () => toScreen(_v.set(trash.position.x, 0.6, trash.position.z)), state: () => S, get mode() { return mode; }, startTutorial, newGame, camera, cells, pump };
+window.__gm = { renderer, scene, bench(n = 30) { const gl = renderer.getContext(); const px = new Uint8Array(4); const t = performance.now(); for (let i = 0; i < n; i++) { renderer.shadowMap.needsUpdate = true; renderer.render(scene, camera); } gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return (performance.now() - t) / n; }, X, items, cust, KINDS, trashScreen: () => toScreen(_v.set(trash.position.x, 0.6, trash.position.z)), state: () => S, get mode() { return mode; }, startTutorial, newGame, camera, cells, pump };

@@ -5,7 +5,7 @@
 // that shares one material. No textures, no downloads.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const PI = Math.PI;
@@ -60,7 +60,10 @@ class Builder {
       const f = 0.82 + 0.22 * Math.min(1, t * 1.4);
       col.setXYZ(i, col.getX(i) * f, col.getY(i) * f, col.getZ(i) * f);
     }
-    return g;
+    // Weld shared vertices: far fewer vertices to shade per draw.
+    const w = mergeVertices(g, 1e-4);
+    g.dispose();
+    return w;
   }
 }
 
