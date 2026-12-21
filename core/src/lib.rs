@@ -39,7 +39,7 @@ const fn k(cat: u8, tier: u8, w: u8, h: u8, next: i16) -> Kind {
 
 /// Item table. The web side keeps its names and models in the same order
 /// (web/src/items.js) and checks the count at start-up.
-pub const KINDS: [Kind; 31] = [
+pub const KINDS: [Kind; 49] = [
     // Candy: sugar -> candy -> lollipop -> popsicle -> cake
     k(CAT_CANDY, 1, 1, 1, 1),
     k(CAT_CANDY, 2, 1, 1, 2),
@@ -76,10 +76,28 @@ pub const KINDS: [Kind; 31] = [
     k(CAT_SPECIAL, 3, 1, 2, -1), // glazed chicken
     k(CAT_SPECIAL, 5, 2, 2, -1), // seafood pizza
     k(CAT_SPECIAL, 5, 2, 2, -1), // bento box
+    k(CAT_SPECIAL, 3, 2, 1, -1), // 31 caramelized fish
+    k(CAT_SPECIAL, 2, 1, 1, -1), // 32 sweet & sour shrimp
+    k(CAT_SPECIAL, 2, 1, 1, -1), // 33 honey sausage
+    k(CAT_SPECIAL, 2, 1, 1, -1), // 34 sweet green tea
+    k(CAT_SPECIAL, 2, 1, 1, -1), // 35 ketchup
+    k(CAT_SPECIAL, 3, 1, 1, -1), // 36 glazed carrots
+    k(CAT_SPECIAL, 2, 1, 1, -1), // 37 garlic shrimp
+    k(CAT_SPECIAL, 3, 2, 1, -1), // 38 herb fish
+    k(CAT_SPECIAL, 2, 1, 1, -1), // 39 herb sausage
+    k(CAT_SPECIAL, 4, 2, 1, -1), // 40 fish in tomato sauce
+    k(CAT_SPECIAL, 3, 1, 2, -1), // 41 chicken stew
+    k(CAT_SPECIAL, 3, 2, 1, -1), // 42 fish with veggies
+    k(CAT_SPECIAL, 3, 1, 1, -1), // 43 mint candy
+    k(CAT_SPECIAL, 4, 1, 2, -1), // 44 chicken in tomato sauce
+    k(CAT_SPECIAL, 3, 2, 2, -1), // 45 paella
+    k(CAT_SPECIAL, 3, 1, 1, -1), // 46 tempura
+    k(CAT_SPECIAL, 3, 1, 2, -1), // 47 herb chicken
+    k(CAT_SPECIAL, 4, 1, 2, -1), // 48 BBQ ribs
 ];
 
 /// Cross-category recipes: (a, b, result). Order of a and b does not matter.
-pub const COMBOS: [(u8, u8, u8); 11] = [
+pub const COMBOS: [(u8, u8, u8); 29] = [
     (12, 8, 20),  // grilled fish + salad = seafood plate
     (17, 8, 21),  // steak + salad = steak & salad
     (10, 7, 22),  // shrimp + tomato = shrimp cocktail
@@ -91,6 +109,24 @@ pub const COMBOS: [(u8, u8, u8); 11] = [
     (16, 1, 28),  // drumstick + candy = glazed chicken
     (9, 10, 29),  // veggie pizza + shrimp = seafood pizza
     (13, 8, 30),  // sushi + salad = bento box
+    (11, 0, 31),  // fish + sugar = caramelized fish
+    (10, 0, 32),  // shrimp + sugar = sweet & sour shrimp
+    (15, 0, 33),  // sausage + sugar = honey sausage
+    (5, 0, 34),   // sprout + sugar = sweet green tea
+    (7, 0, 35),   // tomato + sugar = ketchup
+    (6, 0, 36),   // carrot + sugar = glazed carrots
+    (10, 5, 37),  // shrimp + sprout = garlic shrimp
+    (11, 5, 38),  // fish + sprout = herb fish
+    (15, 5, 39),  // sausage + sprout = herb sausage
+    (11, 7, 40),  // fish + tomato = fish in tomato sauce
+    (16, 6, 41),  // drumstick + carrot = chicken stew
+    (11, 6, 42),  // fish + carrot = fish with veggies
+    (1, 5, 43),   // candy + sprout = mint candy
+    (16, 7, 44),  // drumstick + tomato = chicken in sauce
+    (11, 15, 45), // fish + sausage = paella
+    (10, 6, 46),  // shrimp + carrot = tempura
+    (16, 5, 47),  // drumstick + sprout = herb chicken
+    (17, 0, 48),  // steak + sugar = BBQ ribs
 ];
 
 pub fn chain_kind(cat: u8, tier: u8) -> u8 {
@@ -107,7 +143,10 @@ pub fn value(kind: u8) -> i32 {
         _ => 64,
     };
     if kd.cat == CAT_SPECIAL {
-        base + 24
+        match COMBOS.iter().find(|c| c.2 == kind) {
+            Some(&(a, b, _)) => value(a) + value(b) + 4 + base / 2,
+            None => base,
+        }
     } else {
         base
     }
@@ -575,33 +614,64 @@ impl Game {
         self.ev(EV_ARRIVE, slot as i32, 0, 0);
     }
 
+    /// Tier-1 "units" of each chain an ordered dish takes to make.
+    fn add_need(kind: u8, need: &mut [i32; 4], depth: u8) {
+        let kd = KINDS[kind as usize];
+        if kd.cat < CHAIN_CATS {
+            need[kd.cat as usize] += 1 << (kd.tier - 1);
+        } else if depth < 3 {
+            if let Some(&(a, b, _)) = COMBOS.iter().find(|c| c.2 == kind) {
+                Self::add_need(a, need, depth + 1);
+                Self::add_need(b, need, depth + 1);
+            }
+        }
+    }
+
     pub fn spawn_ingredient(&mut self) -> i32 {
-        // Lean towards what customers are asking for.
-        let mut wanted = [0u8; 8];
-        let mut n = 0;
+        // What do open orders still need, minus what is already on the board?
+        let mut need = [0i32; 4];
         for c in self.customers {
             if c.active {
                 for i in 0..2 {
                     if c.wants[i] >= 0 && !c.done[i] {
-                        let kd = KINDS[c.wants[i] as usize];
-                        if kd.cat != CAT_SPECIAL {
-                            wanted[n] = kd.cat;
-                            n += 1;
-                        } else {
-                            for &(x, y, r) in COMBOS.iter() {
-                                if r as i16 == c.wants[i] && n + 2 <= wanted.len() {
-                                    wanted[n] = KINDS[x as usize].cat;
-                                    wanted[n + 1] = KINDS[y as usize].cat;
-                                    n += 2;
-                                }
-                            }
-                        }
+                        Self::add_need(c.wants[i] as u8, &mut need, 0);
                     }
                 }
             }
         }
-        let cat = if n > 0 && self.chance(60) {
-            wanted[self.range(n as u32) as usize]
+        let mut deficit = need;
+        for it in &self.items {
+            let kd = KINDS[it.kind as usize];
+            if kd.cat < CHAIN_CATS {
+                deficit[kd.cat as usize] -= 1 << (kd.tier - 1);
+            }
+        }
+        let short: i32 = deficit.iter().map(|d| (*d).max(0)).sum();
+        let wanted: i32 = need.iter().sum();
+        let cat = if short > 0 && self.chance(80) {
+            // Weighted by how much is missing.
+            let mut r = self.range(short as u32) as i32;
+            let mut pick = 0;
+            for (c, d) in deficit.iter().enumerate() {
+                let d = (*d).max(0);
+                if r < d {
+                    pick = c;
+                    break;
+                }
+                r -= d;
+            }
+            pick as u8
+        } else if wanted > 0 && self.chance(40) {
+            let mut r = self.range(wanted as u32) as i32;
+            let mut pick = 0;
+            for (c, d) in need.iter().enumerate() {
+                if r < *d {
+                    pick = c;
+                    break;
+                }
+                r -= d;
+            }
+            pick as u8
         } else {
             self.range(CHAIN_CATS as u32) as u8
         };
@@ -844,7 +914,14 @@ mod tests {
     fn combo_and_serve_flow() {
         assert_eq!(recipe(8, 12), Some(20));
         assert_eq!(recipe(1, 6), Some(24));
-        assert_eq!(recipe(1, 5), None);
+        assert_eq!(recipe(1, 10), None);
+        for (i, x) in COMBOS.iter().enumerate() {
+            for y in &COMBOS[i + 1..] {
+                let same = (x.0 == y.0 && x.1 == y.1) || (x.0 == y.1 && x.1 == y.0);
+                assert!(!same && x.2 != y.2, "duplicate combo {x:?} {y:?}");
+            }
+            assert!(KINDS[x.0 as usize].next != x.1 as i16 || x.0 != x.1);
+        }
         for &(a, b, r) in COMBOS.iter() {
             assert_eq!(KINDS[r as usize].cat, CAT_SPECIAL);
             assert_ne!(a, b);
@@ -877,5 +954,41 @@ mod tests {
         }
         assert!(g.game_over, "nobody serves, so hearts run out");
         assert!(g.items.len() <= CELLS);
+    }
+}
+
+#[cfg(test)]
+mod fuzz {
+    use super::*;
+
+    /// Random player: merges, moves, serves, trashes. Must never panic and
+    /// the board must stay consistent with the item list.
+    #[test]
+    fn random_play_never_panics() {
+        for seed in 1..200u32 {
+            let mut g = Game::new(seed * 7919, false);
+            let mut r = seed;
+            let mut next = || { r ^= r << 13; r ^= r >> 17; r ^= r << 5; r };
+            for _ in 0..3000 {
+                g.tick(200);
+                if g.items.len() >= 2 {
+                    let a = g.items[(next() as usize) % g.items.len()].id;
+                    let b = g.items[(next() as usize) % g.items.len()].id;
+                    match next() % 5 {
+                        0 | 1 => { g.merge(a, b); }
+                        2 => { g.move_item(a, (next() % 6) as i32, (next() % 8) as i32); }
+                        3 => { g.serve(a, (next() % 3) as usize); }
+                        _ => { if next() % 4 == 0 { g.trash(a); } }
+                    }
+                }
+                g.events.clear();
+                g.write_state();
+                let mut count = 0;
+                for c in g.cells { if c != 0 { count += 1; } }
+                let area: i32 = g.items.iter().map(|i| (KINDS[i.kind as usize].w * KINDS[i.kind as usize].h) as i32).sum();
+                assert_eq!(count, area, "seed {seed}");
+                if g.game_over { break; }
+            }
+        }
     }
 }

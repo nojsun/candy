@@ -1021,7 +1021,10 @@ function frame(now) {
   if (mode === 'play') {
     tickAcc += dt * 1000;
     const ms = Math.floor(tickAcc);
-    if (ms > 0) { tickAcc -= ms; X.gm_tick(ms); }
+    if (ms > 0) {
+      tickAcc -= ms;
+      try { X.gm_tick(ms); } catch (e) { console.error(e); toast('⚠️ ' + e.message); setMode('pause'); }
+    }
     pump();
   }
   const secs = now / 1000;

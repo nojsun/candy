@@ -511,7 +511,120 @@ const BUILDERS = [
     bowlSalad(b, 0, 0, 1.0);
     b.pop();
   },
+  // 31.. composite dishes: a base plus mini copies of the two ingredients
+  (b) => composite(b, 'plate2', 11, null, '#d9822b', 'glaze'),       // 31 caramelized fish
+  (b) => composite(b, 'bowl', 10, 10, '#ff5a3c', 'sauce'),           // 32 sweet & sour shrimp
+  (b) => composite(b, 'plate', 15, null, '#ffb52e', 'glaze'),        // 33 honey sausage
+  (b) => { cup(b, '#8fd16a'); },                                     // 34 sweet green tea
+  (b) => { ketchup(b); },                                            // 35 ketchup
+  (b) => composite(b, 'plate', 6, 6, '#ffb52e', 'glaze'),            // 36 glazed carrots
+  (b) => composite(b, 'pan', 10, 10, '#fff1b8', 'herbs'),            // 37 garlic shrimp
+  (b) => composite(b, 'plate2', 11, null, null, 'herbs'),            // 38 herb fish
+  (b) => composite(b, 'plate', 15, null, null, 'herbs'),             // 39 herb sausage
+  (b) => composite(b, 'plate2', 11, null, '#e8412c', 'sauce'),       // 40 fish in tomato sauce
+  (b) => composite(b, 'bowl2', 16, 6, '#e8a04a', 'sauce'),           // 41 chicken stew
+  (b) => composite(b, 'plate2', 11, 6, null, 'veg'),                 // 42 fish with veggies
+  (b) => { mintCandy(b); },                                          // 43 mint candy
+  (b) => composite(b, 'plate2v', 16, null, '#e8412c', 'sauce'),      // 44 chicken in sauce
+  (b) => { paella(b); },                                             // 45 paella
+  (b) => composite(b, 'board', 10, 6, null, 'tempura'),              // 46 tempura
+  (b) => composite(b, 'plate2v', 16, null, null, 'herbs'),           // 47 herb chicken
+  (b) => composite(b, 'plate2v', 17, null, '#8a2b12', 'glaze'),      // 48 BBQ ribs
 ];
+
+
+// ---------------------------------------------------------------------------
+// Composite dishes for the cross recipes
+
+function mini(b, kind, x, z, s, rotY = 0, y = 0.1) {
+  b.push([x, y, z], rotY, s);
+  BUILDERS[kind](b);
+  b.pop();
+}
+
+function composite(b, base, a, c, sauce, style) {
+  let top = 0.1;
+  if (base === 'plate') { plate(b, 0.5, 0.5); }
+  else if (base === 'plate2') { plate(b, 1.0, 0.5); }
+  else if (base === 'plate2v') { plate(b, 0.5, 1.0); }
+  else if (base === 'bowl' || base === 'bowl2') {
+    const sx = base === 'bowl2' ? 1 : 1;
+    b.add(CYL(0.55, 0.36, 0.36, 24), '#ffffff', [0, 0.18, 0], [0, 0, 0], [sx, 1, base === 'bowl2' ? 1.8 : 1]);
+    b.add(TOR(0.54, 0.035, PI * 2, 24), '#7fd6ff', [0, 0.36, 0], [PI / 2, 0, 0], [sx, base === 'bowl2' ? 1.8 : 1, 1]);
+    top = 0.3;
+  } else if (base === 'pan') {
+    b.add(CYL(0.55, 0.5, 0.16, 24), '#3b3f4a', [0, 0.08, 0]);
+    b.add(CYL(0.06, 0.06, 0.6, 8), '#3b3f4a', [0.75, 0.12, 0], [0, 0, PI / 2]);
+    top = 0.15;
+  } else if (base === 'board') { woodBoard(b, 1.0, 1.0); top = 0.12; }
+  if (sauce) {
+    const sx = base === 'plate2' ? 1.8 : 1, sz = (base === 'plate2v' || base === 'bowl2') ? 1.8 : 1;
+    b.add(CYL(0.38, 0.38, 0.03, 22), sauce, [0, top + 0.01, 0], [0, 0, 0], [sx, 1, sz]);
+  }
+  const wide = base === 'plate2', tall = base === 'plate2v' || base === 'bowl2';
+  if (c == null) {
+    mini(b, a, 0, 0, wide ? 0.85 : tall ? 0.85 : 0.55, 0, top);
+  } else if (c === a) {
+    mini(b, a, -0.2, -0.1, 0.42, 0.4, top);
+    mini(b, a, 0.2, 0.12, 0.42, -0.6, top);
+  } else {
+    const off = tall ? [0, -0.3, 0, 0.45] : wide ? [-0.3, 0, 0.6, 0] : [-0.18, 0, 0.2, 0];
+    mini(b, a, off[0], off[1], tall || wide ? 0.75 : 0.42, 0, top);
+    mini(b, c, off[2], off[3], 0.38, 0.5, top);
+  }
+  const r = rng(a * 31 + (c ?? 7));
+  const spread = [wide ? 0.9 : 0.4, tall ? 0.9 : 0.4];
+  if (style === 'herbs' || style === 'veg') {
+    for (let i = 0; i < 9; i++) b.add(SPH(6), i % 3 ? C.green : C.leaf, [(r() - 0.5) * spread[0] * 1.6, top + 0.35 + r() * 0.1, (r() - 0.5) * spread[1] * 1.6], [0, r() * 3, 0], [0.09, 0.03, 0.06]);
+  }
+  if (style === 'glaze') {
+    for (let i = 0; i < 7; i++) b.add(SPH(6), C.cream, [(r() - 0.5) * spread[0] * 1.4, top + 0.38, (r() - 0.5) * spread[1] * 1.4], [0, r() * 3, 0], [0.05, 0.025, 0.03]);
+  }
+  if (style === 'veg') broccoli(b, wide ? 0.75 : 0.3, 0.2, 0.6);
+  if (style === 'tempura') {
+    for (let i = 0; i < 6; i++) b.add(SPH(8), '#ffdc8a', [(r() - 0.5) * 0.7, top + 0.15, (r() - 0.5) * 0.7], [0, 0, 0], [0.18, 0.1, 0.14]);
+    b.add(CYL(0.12, 0.1, 0.08, 12), C.white, [0.3, top + 0.06, -0.3]);
+    b.add(CYL(0.1, 0.1, 0.02, 12), '#3a1d10', [0.3, top + 0.1, -0.3]);
+  }
+}
+
+function cup(b, tea) {
+  b.add(CYL(0.4, 0.42, 0.05, 20), C.white, [0, 0.03, 0]);
+  b.add(CYL(0.3, 0.24, 0.45, 18), C.white, [0, 0.28, 0]);
+  b.add(CYL(0.27, 0.27, 0.02, 18), tea, [0, 0.49, 0]);
+  b.add(TOR(0.12, 0.04, PI * 2, 10), C.white, [0.33, 0.3, 0], [0, 0, 0]);
+  b.add(SPH(8), C.leaf, [0.05, 0.51, 0.05], [0, 0.5, 0], [0.16, 0.03, 0.09]);
+  b.add(RBOX(0.12, 0.12, 0.12, 0.03), C.white, [-0.35, 0.1, 0.25], [0, 0.4, 0]);
+}
+
+function ketchup(b) {
+  b.add(CYL(0.26, 0.28, 0.62, 18), C.red, [0, 0.31, 0]);
+  b.add(DOME(), C.red, [0, 0.62, 0], [0, 0, 0], [0.55, 0.3, 0.55]);
+  b.add(CYL(0.08, 0.12, 0.18, 12), C.white, [0, 0.82, 0]);
+  b.add(RBOX(0.36, 0.22, 0.02, 0.01), C.white, [0, 0.35, 0.27]);
+  b.add(SPH(10), C.red, [0, 0.36, 0.285], [0, 0, 0], [0.14, 0.12, 0.04]);
+  b.add(CYL(0.12, 0.12, 0.03, 12), C.red, [0.32, 0.02, 0.25]);
+}
+
+function mintCandy(b) {
+  b.add(SPH(18), '#5fd6a4', [0, 0.36, 0], [0, 0, 0], [1.0, 0.68, 0.68]);
+  b.add(SPH(14), C.white, [-0.2, 0.36, 0], [0, 0, 0], [0.12, 0.7, 0.7]);
+  b.add(SPH(14), C.white, [0.2, 0.36, 0], [0, 0, 0], [0.12, 0.7, 0.7]);
+  b.add(CONE(0.26, 0.4, 8), '#b8f5dc', [-0.66, 0.36, 0], [0, 0, -PI / 2]);
+  b.add(CONE(0.26, 0.4, 8), '#b8f5dc', [0.66, 0.36, 0], [0, 0, PI / 2]);
+  b.add(SPH(8), C.leaf, [0, 0.62, 0.1], [0, 0.5, 0], [0.2, 0.04, 0.1]);
+}
+
+function paella(b) {
+  b.add(CYL(0.95, 0.88, 0.16, 32), '#3b3f4a', [0, 0.08, 0]);
+  b.add(CYL(0.06, 0.06, 0.4, 8), '#3b3f4a', [1.05, 0.12, 0], [0, 0, PI / 2]);
+  b.add(CYL(0.06, 0.06, 0.4, 8), '#3b3f4a', [-1.05, 0.12, 0], [0, 0, PI / 2]);
+  b.add(CYL(0.86, 0.86, 0.04, 32), '#ffc928', [0, 0.17, 0]);
+  for (let i = 0; i < 5; i++) { const a = i / 5 * PI * 2; mini(b, 10, Math.cos(a) * 0.55, Math.sin(a) * 0.55, 0.36, a, 0.15); }
+  for (let i = 0; i < 4; i++) { const a = i / 4 * PI * 2 + 0.6; b.add(CYL(0.1, 0.1, 0.06, 12), C.meat, [Math.cos(a) * 0.25, 0.21, Math.sin(a) * 0.25]); }
+  for (let i = 0; i < 8; i++) { const a = i / 8 * PI * 2 + 0.3; b.add(SPH(6), C.green, [Math.cos(a) * 0.35, 0.21, Math.sin(a) * 0.35], [0, 0, 0], 0.08); }
+  lemonSlice(b, 0, 0.21, 0);
+}
 
 /**
  * Build all item geometries, each fitted to its footprint (w x h cells),
