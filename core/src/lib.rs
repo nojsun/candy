@@ -269,7 +269,7 @@ impl Game {
         3 + self.day * 2
     }
     fn spawn_interval(&self) -> i32 {
-        (4200 - (self.day - 1) * 250).max(1900)
+        (2200 - (self.day - 1) * 120).max(1100)
     }
     pub fn max_customers(&self) -> usize {
         if self.tutorial {
