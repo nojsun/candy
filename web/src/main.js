@@ -127,16 +127,28 @@ hl.rotation.x = -Math.PI / 2;
 hl.visible = false;
 scene.add(hl);
 
-// Tutorial rings
-const ringGeo = new THREE.TorusGeometry(0.5, 0.06, 8, 32);
-const ringMat = new THREE.MeshBasicMaterial({ color: 0xffe14d });
-const rings = Array.from({ length: 6 }, () => {
-  const m = new THREE.Mesh(ringGeo, ringMat);
-  m.rotation.x = -Math.PI / 2;
-  m.visible = false;
-  scene.add(m);
-  return m;
-});
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _v = new THREE.Vector3();
+
+// Highlight rings under items (one instanced draw call)
+const RMAX = COLS * ROWS;
+const rings = new THREE.InstancedMesh(new THREE.TorusGeometry(0.5, 0.055, 6, 28),
+  new THREE.MeshBasicMaterial({ color: 0xffffff }), RMAX);
+rings.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+rings.frustumCulled = false;
+rings.count = 0;
+scene.add(rings);
+const RING_YELLOW = new THREE.Color(0xffe14d), RING_GREEN = new THREE.Color(0x3cff6e), RING_WHITE = new THREE.Color(0xffffff);
+const _rq = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+let ringN = 0;
+function ring(it, color, s = 1) {
+  if (ringN >= RMAX) return;
+  const kd = KINDS[it.kind];
+  const p = it.mesh.position;
+  _m.compose(_v.set(p.x, 0.22, p.z), _rq, _s.set(kd.w * 0.94 * s, kd.h * 0.94 * s, 1));
+  rings.setMatrixAt(ringN, _m);
+  rings.setColorAt(ringN, color);
+  ringN++;
+}
 
 // Sparkle particles (one instanced draw call)
 const PMAX = 96;
@@ -146,7 +158,6 @@ particles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 particles.frustumCulled = false;
 scene.add(particles);
 const parts = [];
-const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _v = new THREE.Vector3();
 const PCOLORS = [0xffe14d, 0xff6fb5, 0x7fe08d, 0x7fd6ff, 0xffffff].map((c) => new THREE.Color(c));
 function burst(pos, n = 14) {
   for (let i = 0; i < n; i++) {
@@ -474,7 +485,7 @@ function updateBubble(i, active) {
       const k = S[o + 2 + j];
       if (k < 0) continue;
       const d = document.createElement('div');
-      d.className = 'want' + (S[o + 4 + j] ? ' done' : '');
+      d.className = 'want' + (S[o + 4 + j] ? ' done' : '') + (found.has(k) ? ' known' : '');
       const img = new Image();
       img.src = THUMBS[k];
       img.alt = ITEM_NAMES[k][getLang()];
@@ -563,6 +574,7 @@ function pump() {
           it.pop = -0.12;
           burst(it.target.clone().setY(0.8));
           sfx.merge(KINDS[it.kind].tier);
+          discover(it.kind);
         });
         break;
       }
@@ -777,25 +789,60 @@ function tutorialTargets() {
   for (const it of items.values()) if (kinds.includes(it.kind)) out.push(it);
   return out;
 }
-function updateTutorialMarks(now) {
-  rings.forEach((r) => (r.visible = false));
+// Recipe each kind comes from: [a, b] pairs.
+const SOURCES = KINDS.map(() => []);
+KINDS.forEach((kd, i) => { if (kd.next >= 0) SOURCES[kd.next].push([i, i]); });
+for (const [a, b, r] of COMBOS) SOURCES[r].push([a, b]);
+
+function updateMarks(now) {
+  ringN = 0;
   cust.forEach((c) => c.bubble.classList.remove('pulse'));
   trash.scale.setScalar(1);
-  if (!tut.active || mode !== 'tutorial') return;
-  const s = 1 + Math.sin(now * 6) * 0.08;
-  let n = 0;
-  if (tut.step === 1 || tut.step === 3 || tut.step === 5 || tut.step === 2 || tut.step === 4) {
-    for (const it of tutorialTargets()) {
-      if (n >= rings.length || (drag && drag.id !== undefined && it === items.get(drag.id))) continue;
-      const r = rings[n++];
-      const kd = KINDS[it.kind];
-      r.visible = true;
-      r.position.set(it.target.x, 0.22, it.target.z);
-      r.scale.set(kd.w * s * 0.95, kd.h * s * 0.95, 1);
+  const pulse = 1 + Math.sin(now * 6) * 0.07;
+  if (tut.active && mode === 'tutorial' && !drag) {
+    for (const it of tutorialTargets()) ring(it, RING_YELLOW, pulse);
+    if (tut.step === 2 || tut.step === 4) cust[0].bubble.classList.add('pulse');
+    if (tut.step === 5) trash.scale.setScalar(1 + Math.sin(now * 6) * 0.06);
+  } else if (drag) {
+    // Everything the dragged item can be mixed with.
+    for (const [id, it] of items) {
+      if (id !== drag.id && X.gm_recipe(drag.kind, it.kind) >= 0) ring(it, RING_YELLOW, pulse);
+    }
+  } else if ((mode === 'play' || mode === 'tutorial') && S) {
+    // Customer orders: the dish itself, and the ingredients of known recipes.
+    const ready = new Set(), parts = new Set();
+    for (let i = 0; i < MAXC; i++) {
+      const o = ST_CUST + i * 8;
+      if (S[o] !== 1) continue;
+      for (let j = 0; j < 2; j++) {
+        const w = S[o + 2 + j];
+        if (w < 0 || S[o + 4 + j]) continue;
+        ready.add(w);
+        if (found.has(w)) for (const [a, b] of SOURCES[w]) { parts.add(a); parts.add(b); }
+      }
+    }
+    for (const it of items.values()) {
+      if (ready.has(it.kind)) ring(it, RING_GREEN, pulse);
+      else if (parts.has(it.kind)) ring(it, RING_GREEN, 1);
     }
   }
-  if (tut.step === 2 || tut.step === 4) cust[0].bubble.classList.add('pulse');
-  if (tut.step === 5) trash.scale.setScalar(1 + Math.sin(now * 6) * 0.06);
+  rings.count = ringN;
+  rings.instanceMatrix.needsUpdate = true;
+  if (rings.instanceColor) rings.instanceColor.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------------------
+// Discovered recipes (saved in the browser)
+
+const found = new Set(JSON.parse(localStorage.getItem('gm_found') || '[]'));
+KINDS.forEach((kd, i) => { if (kd.tier === 1 && kd.cat < 4) found.add(i); });
+function discover(kind) {
+  if (found.has(kind)) return;
+  found.add(kind);
+  localStorage.setItem('gm_found', JSON.stringify([...found]));
+  toast(`${t('newRecipe')} <b>${ITEM_NAMES[kind][getLang()]}</b>`, 2200);
+  $('book-btn').classList.add('badge');
+  for (const c of cust) c.wantsKey = '';
 }
 
 // ---------------------------------------------------------------------------
@@ -846,12 +893,23 @@ function buildBook() {
   el.appendChild(help);
   const cell = (k) => {
     const d = document.createElement('div');
-    d.className = 'bk-item';
     const kd = KINDS[k];
+    if (k < 0 || !found.has(k)) {
+      d.className = 'bk-item unknown';
+      d.innerHTML = `<div class="q">?</div><span>???</span><small>${kd ? kd.w + '×' + kd.h : '&nbsp;'}</small>`;
+      return d;
+    }
+    d.className = 'bk-item';
     d.innerHTML = `<img src="${THUMBS[k]}" alt="" draggable="false"><span>${ITEM_NAMES[k][lang]}</span><small>${kd.w}×${kd.h}</small>`;
     return d;
   };
   const sym = (s) => { const d = document.createElement('div'); d.className = 'bk-sym'; d.textContent = s; return d; };
+  const total = KINDS.length;
+  const count = KINDS.filter((_, i) => found.has(i)).length;
+  const prog = document.createElement('p');
+  prog.className = 'found';
+  prog.textContent = t('discovered', { n: count, t: total });
+  el.insertBefore(prog, help);
   for (let c = 0; c < 4; c++) {
     const h = document.createElement('h3');
     h.textContent = CATEGORY_NAMES[c][lang];
@@ -870,14 +928,20 @@ function buildBook() {
   for (const [a, b, r] of COMBOS) {
     const row = document.createElement('div');
     row.className = 'bk-row';
-    row.append(cell(a), sym('+'), cell(b), sym('='), cell(r));
+    const known = found.has(r);
+    row.append(known ? cell(a) : cell(-1), sym('+'), known ? cell(b) : cell(-1), sym('='), cell(r));
     el.appendChild(row);
   }
+  const tip = document.createElement('p');
+  tip.className = 'help';
+  tip.textContent = t('bookTip');
+  el.appendChild(tip);
 }
 
 let bookReturn = 'menu';
 function openBook() {
   bookReturn = mode;
+  $('book-btn').classList.remove('badge');
   if (mode === 'play') X.gm_set_paused(1);
   buildBook();
   $('book').classList.remove('hidden');
@@ -950,7 +1014,7 @@ function frame(now) {
   updateItems(dt);
   updateCustomers(dt, secs);
   updateParticles(dt);
-  updateTutorialMarks(secs);
+  updateMarks(secs);
   lidOpen = Math.max(0, lidOpen - dt * 2.5);
   trashLid.rotation.x = -lidOpen * 0.9;
   updateHud();

@@ -39,7 +39,7 @@ const fn k(cat: u8, tier: u8, w: u8, h: u8, next: i16) -> Kind {
 
 /// Item table. The web side keeps its names and models in the same order
 /// (web/src/items.js) and checks the count at start-up.
-pub const KINDS: [Kind; 23] = [
+pub const KINDS: [Kind; 31] = [
     // Candy: sugar -> candy -> lollipop -> popsicle -> cake
     k(CAT_CANDY, 1, 1, 1, 1),
     k(CAT_CANDY, 2, 1, 1, 2),
@@ -68,10 +68,30 @@ pub const KINDS: [Kind; 23] = [
     k(CAT_SPECIAL, 4, 2, 2, -1), // seafood plate
     k(CAT_SPECIAL, 4, 2, 2, -1), // steak with salad
     k(CAT_SPECIAL, 3, 1, 1, -1), // shrimp cocktail
+    k(CAT_SPECIAL, 3, 2, 1, -1), // hot dog
+    k(CAT_SPECIAL, 3, 1, 1, -1), // carrot cake
+    k(CAT_SPECIAL, 3, 1, 1, -1), // veggie soup
+    k(CAT_SPECIAL, 3, 2, 1, -1), // surf & turf skewer
+    k(CAT_SPECIAL, 4, 1, 1, -1), // ice cream sundae
+    k(CAT_SPECIAL, 3, 1, 2, -1), // glazed chicken
+    k(CAT_SPECIAL, 5, 2, 2, -1), // seafood pizza
+    k(CAT_SPECIAL, 5, 2, 2, -1), // bento box
 ];
 
 /// Cross-category recipes: (a, b, result). Order of a and b does not matter.
-pub const COMBOS: [(u8, u8, u8); 3] = [(12, 8, 20), (17, 8, 21), (10, 7, 22)];
+pub const COMBOS: [(u8, u8, u8); 11] = [
+    (12, 8, 20),  // grilled fish + salad = seafood plate
+    (17, 8, 21),  // steak + salad = steak & salad
+    (10, 7, 22),  // shrimp + tomato = shrimp cocktail
+    (15, 7, 23),  // sausage + tomato = hot dog
+    (6, 1, 24),   // carrot + candy = carrot cake
+    (6, 7, 25),   // carrot + tomato = veggie soup
+    (10, 15, 26), // shrimp + sausage = surf & turf skewer
+    (3, 1, 27),   // popsicle + candy = sundae
+    (16, 1, 28),  // drumstick + candy = glazed chicken
+    (9, 10, 29),  // veggie pizza + shrimp = seafood pizza
+    (13, 8, 30),  // sushi + salad = bento box
+];
 
 pub fn chain_kind(cat: u8, tier: u8) -> u8 {
     cat * CHAIN_LEN + tier - 1
@@ -493,8 +513,18 @@ impl Game {
     }
 
     fn random_order(&mut self, max_tier: u8) -> i16 {
-        if self.day >= 3 && self.chance(18) {
-            return COMBOS[self.range(COMBOS.len() as u32) as usize].2 as i16;
+        if self.day >= 2 && self.chance(14 + 4 * self.day.min(5) as u32) {
+            let mut pool = [0u8; COMBOS.len()];
+            let mut n = 0;
+            for &(_, _, r) in COMBOS.iter() {
+                if KINDS[r as usize].tier <= max_tier {
+                    pool[n] = r;
+                    n += 1;
+                }
+            }
+            if n > 0 {
+                return pool[self.range(n as u32) as usize] as i16;
+            }
         }
         let cat = self.range(CHAIN_CATS as u32) as u8;
         // Lower tiers are more common.
@@ -813,7 +843,13 @@ mod tests {
     #[test]
     fn combo_and_serve_flow() {
         assert_eq!(recipe(8, 12), Some(20));
-        assert_eq!(recipe(1, 6), None);
+        assert_eq!(recipe(1, 6), Some(24));
+        assert_eq!(recipe(1, 5), None);
+        for &(a, b, r) in COMBOS.iter() {
+            assert_eq!(KINDS[r as usize].cat, CAT_SPECIAL);
+            assert_ne!(a, b);
+            assert_eq!(recipe(b, a), Some(r));
+        }
         let mut g = Game::new(9, true);
         let candy = g.items.iter().find(|i| i.kind == 1).unwrap().id;
         assert_eq!(g.serve(candy, 0), 0);

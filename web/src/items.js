@@ -30,6 +30,14 @@ export const ITEM_NAMES = [
   { es: 'Plato del mar', en: 'Seafood plate' },
   { es: 'Filete con ensalada', en: 'Steak & salad' },
   { es: 'Cóctel de camarón', en: 'Shrimp cocktail' },
+  { es: 'Hot dog', en: 'Hot dog' },
+  { es: 'Pastel de zanahoria', en: 'Carrot cake' },
+  { es: 'Sopa de verduras', en: 'Veggie soup' },
+  { es: 'Brocheta mar y tierra', en: 'Surf & turf skewer' },
+  { es: 'Copa de helado', en: 'Ice cream sundae' },
+  { es: 'Pollo glaseado', en: 'Glazed chicken' },
+  { es: 'Pizza marinera', en: 'Seafood pizza' },
+  { es: 'Caja bento', en: 'Bento box' },
 ];
 
 export const CATEGORY_NAMES = [

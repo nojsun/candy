@@ -22,6 +22,9 @@ const STR = {
     t4: '¡Perfecto! Entrégale la <b>paleta</b> al cliente.',
     t5: 'Ese <b>pescado</b> ocupa espacio que necesitas. Arrástralo al <b>bote de basura</b>.',
     t6: 'Los ingredientes aparecen solos y llegan hasta <b>3 clientes</b>. Atiéndelos antes de que se acabe su paciencia o perderás un corazón. ¡Mira el <b>Recetario</b> si olvidas una receta!',
+    newRecipe: '¡Nueva receta!',
+    discovered: 'Recetas descubiertas: {n}/{t}',
+    bookTip: 'Al arrastrar algo, se marcan en amarillo todas las cosas con las que se puede mezclar. Si un cliente pide un plato cuya receta ya descubriste, sus ingredientes se marcan en verde.',
     lang: 'EN',
   },
   en: {
@@ -45,6 +48,9 @@ const STR = {
     t4: 'Perfect! Hand the <b>lollipop</b> to the customer.',
     t5: 'That <b>fish</b> takes space you need. Drag it to the <b>trash bin</b>.',
     t6: 'Ingredients appear on their own and up to <b>3 customers</b> come in. Serve them before their patience runs out or you lose a heart. Check the <b>Recipe book</b> if you forget a recipe!',
+    newRecipe: 'New recipe!',
+    discovered: 'Recipes discovered: {n}/{t}',
+    bookTip: 'While you drag something, everything it can mix with glows yellow. If a customer orders a dish whose recipe you already discovered, its ingredients glow green.',
     lang: 'ES',
   },
 };

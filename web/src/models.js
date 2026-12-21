@@ -195,6 +195,34 @@ function drumstick(b, x, z, rotY = 0, s = 1) {
   b.pop();
 }
 
+function pizza(b, veggie) {
+  b.add(CYL(1, 1, 0.14, 36), '#f7b13c', [0, 0.07, 0]);
+  b.add(TOR(0.93, 0.1, PI * 2, 36), '#e8952a', [0, 0.15, 0], [PI / 2, 0, 0]);
+  b.add(CYL(0.86, 0.86, 0.04, 36), '#e8412c', [0, 0.16, 0]);
+  b.add(CYL(0.8, 0.8, 0.03, 36), C.yellow, [0, 0.19, 0]);
+  const r = rng(9);
+  for (let i = 0; i < 6; i++) {
+    const a = i / 6 * PI * 2 + 0.3, d = 0.5;
+    if (veggie || i % 2) b.add(CYL(0.14, 0.14, 0.04, 14), C.red, [Math.cos(a) * d, 0.22, Math.sin(a) * d]);
+  }
+  for (let i = 0; i < 5; i++) {
+    const a = r() * PI * 2, d = 0.15 + r() * 0.6;
+    b.add(TOR(0.08, 0.025, PI * 2, 10), veggie ? C.greenD : C.black, [Math.cos(a) * d, 0.23, Math.sin(a) * d], [PI / 2, 0, 0]);
+  }
+  if (veggie) {
+    for (let i = 0; i < 4; i++) {
+      const a = i / 4 * PI * 2 + 1.0, d = 0.28;
+      b.add(DOME(), '#e9d6c2', [Math.cos(a) * d, 0.21, Math.sin(a) * d], [0, 0, 0], [0.22, 0.2, 0.22]);
+    }
+  } else {
+    for (let i = 0; i < 4; i++) {
+      const a = i / 4 * PI * 2 + 0.2;
+      shrimp(b, Math.cos(a) * 0.45, 0.17, Math.sin(a) * 0.45, a, 0.5);
+    }
+  }
+  b.add(SPH(10), veggie ? C.black : C.leaf, [0, 0.23, 0], [0, 0, 0], [0.12, 0.06, 0.12]);
+}
+
 // ---------------------------------------------------------------------------
 // Item builders, same order as KINDS
 
@@ -281,26 +309,7 @@ const BUILDERS = [
   // 8 salad (2x1)
   (b) => { bowlSalad(b, 0, 0, 1.6); },
   // 9 veggie pizza (2x2)
-  (b) => {
-    b.add(CYL(1, 1, 0.14, 36), '#f7b13c', [0, 0.07, 0]);
-    b.add(TOR(0.93, 0.1, PI * 2, 36), '#e8952a', [0, 0.15, 0], [PI / 2, 0, 0]);
-    b.add(CYL(0.86, 0.86, 0.04, 36), '#e8412c', [0, 0.16, 0]);
-    b.add(CYL(0.8, 0.8, 0.03, 36), C.yellow, [0, 0.19, 0]);
-    const r = rng(9);
-    for (let i = 0; i < 6; i++) {
-      const a = i / 6 * PI * 2 + 0.3, d = 0.5;
-      b.add(CYL(0.14, 0.14, 0.04, 14), C.red, [Math.cos(a) * d, 0.22, Math.sin(a) * d]);
-    }
-    for (let i = 0; i < 5; i++) {
-      const a = r() * PI * 2, d = 0.15 + r() * 0.6;
-      b.add(TOR(0.08, 0.025, PI * 2, 10), C.greenD, [Math.cos(a) * d, 0.23, Math.sin(a) * d], [PI / 2, 0, 0]);
-    }
-    for (let i = 0; i < 4; i++) {
-      const a = i / 4 * PI * 2 + 1.0, d = 0.28;
-      b.add(DOME(), '#e9d6c2', [Math.cos(a) * d, 0.21, Math.sin(a) * d], [0, 0, 0], [0.22, 0.2, 0.22]);
-    }
-    b.add(SPH(10), C.black, [0, 0.23, 0], [0, 0, 0], [0.12, 0.06, 0.12]);
-  },
+  (b) => { pizza(b, true); },
   // 10 shrimp
   (b) => { shrimp(b, 0, 0, 0, 0, 1.2); },
   // 11 fish (2x1, raw)
@@ -423,6 +432,84 @@ const BUILDERS = [
     shrimp(b, 0.28, 0.5, 0.1, -0.4, 0.6);
     shrimp(b, -0.25, 0.5, 0.18, 2.2, 0.6);
     lemonSlice(b, 0.0, 0.7, 0.2);
+  },
+  // 23 hot dog (2x1)
+  (b) => {
+    b.add(CAP(0.22, 1.0), C.bun, [0, 0.2, -0.13], [0, 0, PI / 2], [1, 1, 0.85]);
+    b.add(CAP(0.22, 1.0), '#f7b350', [0, 0.2, 0.13], [0, 0, PI / 2], [1, 1, 0.85]);
+    b.add(CAP(0.14, 1.2), C.meat, [0, 0.36, 0], [0, 0, PI / 2]);
+    for (let i = 0; i < 7; i++) b.add(RBOX(0.16, 0.03, 0.05, 0.01), C.yellow, [-0.48 + i * 0.16, 0.5, 0], [0, i % 2 ? 0.6 : -0.6, 0]);
+    b.add(CYL(0.1, 0.1, 0.03, 12), C.red, [-0.25, 0.46, 0.1]);
+    b.add(CYL(0.1, 0.1, 0.03, 12), C.red, [0.25, 0.46, 0.1]);
+  },
+  // 24 carrot cake
+  (b) => {
+    b.add(CYL(0.42, 0.42, 0.24, 24), '#d9893a', [0, 0.12, 0]);
+    b.add(CYL(0.43, 0.43, 0.06, 24), C.cream, [0, 0.27, 0]);
+    b.add(CYL(0.42, 0.42, 0.2, 24), '#d9893a', [0, 0.4, 0]);
+    b.add(CYL(0.44, 0.44, 0.08, 24), C.white, [0, 0.53, 0]);
+    b.add(CONE(0.07, 0.26, 8), C.orange, [0, 0.62, 0], [0, 0, PI / 2 + 0.3]);
+    b.add(CONE(0.03, 0.12, 5), C.green, [0.16, 0.66, 0], [0, 0, -0.9]);
+    for (let i = 0; i < 6; i++) { const a = i / 6 * PI * 2; b.add(SPH(6), C.orange, [Math.cos(a) * 0.32, 0.58, Math.sin(a) * 0.32], [0, 0, 0], 0.08); }
+  },
+  // 25 veggie soup
+  (b) => {
+    b.add(CYL(0.46, 0.3, 0.38, 24), '#ffffff', [0, 0.19, 0]);
+    b.add(TOR(0.45, 0.04, PI * 2, 24), '#7fd6ff', [0, 0.38, 0], [PI / 2, 0, 0]);
+    b.add(CYL(0.42, 0.42, 0.03, 24), '#ff7b2e', [0, 0.36, 0]);
+    for (let i = 0; i < 5; i++) { const a = i / 5 * PI * 2 + 0.4; b.add(CYL(0.07, 0.07, 0.03, 10), C.orange, [Math.cos(a) * 0.24, 0.385, Math.sin(a) * 0.24]); }
+    for (let i = 0; i < 4; i++) { const a = i / 4 * PI * 2; b.add(SPH(6), C.green, [Math.cos(a) * 0.12, 0.385, Math.sin(a) * 0.12], [0, 0, 0], [0.08, 0.03, 0.08]); }
+    b.add(RBOX(0.08, 0.03, 0.6, 0.015), '#c9d3e6', [0.25, 0.46, 0.1], [0.5, 0.6, 0]);
+  },
+  // 26 surf & turf skewer (2x1)
+  (b) => {
+    b.add(CYL(0.03, 0.03, 1.9, 6), C.wood, [0, 0.26, 0], [0, 0, PI / 2]);
+    const seq = ['m', 'p', 's', 't', 'm', 'p', 's'];
+    seq.forEach((k, i) => {
+      const x = -0.75 + i * 0.25;
+      if (k === 'm') b.add(CAP(0.12, 0.08), C.meat, [x, 0.26, 0], [0, 0, PI / 2]);
+      if (k === 'p') b.add(RBOX(0.12, 0.22, 0.22, 0.04), C.green, [x, 0.26, 0]);
+      if (k === 's') b.add(TOR(0.1, 0.06, PI * 1.3, 10), '#ff8a65', [x, 0.26, 0], [0, PI / 2, 0]);
+      if (k === 't') b.add(SPH(10), C.red, [x, 0.26, 0], [0, 0, 0], 0.26);
+    });
+    b.add(SPH(8), C.wood, [0.97, 0.26, 0], [0, 0, 0], 0.06);
+  },
+  // 27 ice cream sundae
+  (b) => {
+    b.add(CYL(0.2, 0.22, 0.04, 16), C.glass, [0, 0.02, 0]);
+    b.add(CYL(0.05, 0.06, 0.18, 8), C.glass, [0, 0.12, 0]);
+    b.add(CYL(0.4, 0.16, 0.3, 20), C.glass, [0, 0.35, 0]);
+    b.add(SPH(14), C.pinkL, [-0.14, 0.55, 0.05], [0, 0, 0], 0.42);
+    b.add(SPH(14), C.chocoL, [0.15, 0.55, -0.04], [0, 0, 0], 0.42);
+    b.add(SPH(14), C.cream, [0, 0.72, 0], [0, 0, 0], 0.4);
+    b.add(SPH(10), C.cherry, [0, 0.95, 0], [0, 0, 0], 0.16);
+    b.add(RBOX(0.08, 0.4, 0.08, 0.02), '#f2c27b', [0.2, 0.85, -0.05], [0, 0, -0.4]);
+  },
+  // 28 glazed chicken (1x2)
+  (b) => {
+    plate(b, 0.5, 0.95);
+    drumstick(b, 0, -0.1, 0, 0.95);
+    b.add(SPH(14), '#ff7a1a', [0, 0.42, -0.25], [0, 0, 0], [0.5, 0.25, 0.7]);
+    const r = rng(28);
+    for (let i = 0; i < 8; i++) b.add(SPH(4), C.cream, [(r() - 0.5) * 0.35, 0.5, -0.25 + (r() - 0.5) * 0.45], [0, r() * PI, 0], [0.05, 0.025, 0.03]);
+    b.add(SPH(8), C.green, [0.2, 0.14, 0.6], [0, 0, 0], [0.16, 0.08, 0.12]);
+  },
+  // 29 seafood pizza (2x2)
+  (b) => { pizza(b, false); },
+  // 30 bento box (2x2)
+  (b) => {
+    b.add(RBOX(1.9, 0.3, 1.9, 0.1), '#c0392b', [0, 0.15, 0]);
+    b.add(RBOX(1.75, 0.04, 1.75, 0.02), '#2b1a14', [0, 0.29, 0]);
+    b.add(RBOX(0.06, 0.08, 1.75, 0.02), '#c0392b', [0, 0.32, 0]);
+    b.add(RBOX(0.86, 0.08, 0.06, 0.02), '#c0392b', [0.45, 0.32, 0]);
+    b.add(RBOX(0.78, 0.12, 1.65, 0.06), C.rice, [-0.45, 0.33, 0]);
+    b.add(SPH(8), C.red, [-0.45, 0.4, 0], [0, 0, 0], 0.18);
+    b.push([0, 0.18, 0]);
+    maki(b, 0.25, -0.45); maki(b, 0.65, -0.45, '#7fd66b');
+    b.pop();
+    b.push([0.45, 0.12, 0.45], 0, 0.5);
+    bowlSalad(b, 0, 0, 1.0);
+    b.pop();
   },
 ];
 
