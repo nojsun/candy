@@ -6,9 +6,8 @@ cd "$(dirname "$0")"
 cargo build --release --target wasm32-unknown-unknown -p gastronomio
 rm -rf dist && mkdir -p dist/fonts
 WASM=target/wasm32-unknown-unknown/release/gastronomio.wasm
-if command -v wasm-opt >/dev/null; then
-  wasm-opt -Oz --strip-debug "$WASM" -o dist/gastronomio.wasm
-else
+# wasm-opt is optional: some distro builds reject newer wasm features.
+if ! { command -v wasm-opt >/dev/null && wasm-opt -Oz --all-features --strip-debug "$WASM" -o dist/gastronomio.wasm; }; then
   cp "$WASM" dist/gastronomio.wasm
 fi
 
