@@ -962,6 +962,18 @@ function frame(now) {
 
 // Adaptive quality: if frames are slow, lower resolution, then drop shadows.
 let frameNo = 0, slowSince = 0, quality = 2, fpsEl = null, fpsAcc = 0, fpsN = 0;
+const GPU = (() => {
+  const gl = renderer.getContext();
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
+})();
+// Browser without hardware acceleration: start at the lowest quality.
+if (/swiftshader|llvmpipe|software|basic render/i.test(GPU)) {
+  quality = 0;
+  renderer.setPixelRatio(0.75);
+  renderer.shadowMap.enabled = false;
+  console.warn('Software WebGL detected; hardware acceleration is off in this browser.');
+}
 if (/[?&]fps/.test(location.search)) {
   fpsEl = document.createElement('div');
   fpsEl.style.cssText = 'position:fixed;left:6px;bottom:6px;background:#0008;color:#fff;font:12px monospace;padding:3px 6px;border-radius:6px;z-index:9';
@@ -970,7 +982,7 @@ if (/[?&]fps/.test(location.search)) {
 function adapt(now, dt) {
   if (fpsEl) {
     fpsAcc += dt; fpsN++;
-    if (fpsAcc > 0.5) { fpsEl.textContent = `${(fpsN / fpsAcc).toFixed(0)} fps q${quality}`; fpsAcc = 0; fpsN = 0; }
+    if (fpsAcc > 0.5) { fpsEl.textContent = `${(fpsN / fpsAcc).toFixed(0)} fps q${quality} ${GPU.slice(0, 60)}`; fpsAcc = 0; fpsN = 0; }
   }
   if (!document.hasFocus() || quality === 0) { slowSince = 0; return; }
   if (dt > 0.028) {
