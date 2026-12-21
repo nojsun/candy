@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#2f8cf5">
+<title>Gastronomio</title>
+<link rel="preload" href="gastronomio.wasm" as="fetch" type="application/wasm" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-mode="menu">
+<canvas id="scene"></canvas>
+<div id="bubbles"></div>
+
+<header id="hud">
+  <div class="pill" id="hearts"></div>
+  <div class="pill center">
+    <div><b id="day"></b> <span id="goal"></span></div>
+    <div class="spawn" title=""><div id="spawnfill"></div></div>
+  </div>
+  <div class="right">
+    <div class="pill coin">🪙 <b id="coins">0</b></div>
+    <button class="icon" id="book-btn" aria-label="Recetario">📖</button>
+    <button class="icon" id="sound" aria-label="Sonido">🔊</button>
+    <button class="icon txt" id="lang" aria-label="Idioma">EN</button>
+    <button class="icon" id="pause-btn" aria-label="Pausa"><b>II</b></button>
+  </div>
+</header>
+
+<div id="toast"></div>
+
+<section id="menu" class="overlay">
+  <div class="card title-card">
+    <h1 class="logo"><span>G</span><span>a</span><span>s</span><span>t</span><span>r</span><span>o</span><span>n</span><span>o</span><span>m</span><span>i</span><span>o</span></h1>
+    <p data-t="tagline"></p>
+    <button class="big" id="m-play" data-t="play"></button>
+    <div class="row">
+      <button id="m-tut" data-t="tutorial"></button>
+      <button id="m-book" data-t="recipes"></button>
+      <button id="m-lang">English</button>
+    </div>
+    <p class="best" id="best"></p>
+  </div>
+</section>
+
+<section id="pause" class="overlay hidden">
+  <div class="card">
+    <h2 data-t="paused"></h2>
+    <button class="big" id="p-resume" data-t="resume"></button>
+    <div class="row">
+      <button id="p-restart" data-t="restart"></button>
+      <button id="p-menu" data-t="menu"></button>
+    </div>
+  </div>
+</section>
+
+<section id="over" class="overlay hidden">
+  <div class="card">
+    <h2 data-t="gameOver"></h2>
+    <p id="over-text"></p>
+    <p class="best" id="over-best"></p>
+    <button class="big" id="o-again" data-t="again"></button>
+    <div class="row"><button id="o-menu" data-t="menu"></button></div>
+  </div>
+</section>
+
+<section id="book" class="overlay hidden">
+  <div class="card book">
+    <h2 data-t="recipes"></h2>
+    <div id="book-body"></div>
+    <button class="big" id="book-close" data-t="close"></button>
+  </div>
+</section>
+
+<aside id="tut" class="hidden">
+  <div class="tut-head"><span class="chef">👩‍🍳</span><span id="tut-step">1/6</span></div>
+  <p id="tut-text"></p>
+  <div class="row">
+    <button id="tut-skip" data-t="skip"></button>
+    <button id="tut-go" class="go hidden" data-t="start"></button>
+  </div>
+</aside>
+
+<noscript>Gastronomio necesita JavaScript y WebGL.</noscript>
+<script type="module" src="main.js"></script>
+</body>
+</html>

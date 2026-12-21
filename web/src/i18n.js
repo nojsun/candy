@@ -1,0 +1,62 @@
+// Spanish is the main language; English via the language button.
+
+const STR = {
+  es: {
+    play: '¡Jugar!', tutorial: 'Tutorial', recipes: 'Recetario', resume: 'Seguir',
+    menu: 'Menú', restart: 'Reiniciar', again: 'Jugar otra vez', close: 'Cerrar',
+    tagline: 'Mezcla ingredientes, cocina platos y haz felices a tus clientes',
+    day: 'Día', served: 'Clientes', best: 'Récord', coins: 'Monedas',
+    next: 'Próximo ingrediente', paused: 'Pausa',
+    gameOver: '¡Se acabó el turno!', finalScore: 'Ganaste {c} monedas y llegaste al día {d}.',
+    newDay: '¡Día {d}! Recuperas un corazón ❤️',
+    noRecipe: 'Esos dos no se mezclan', noSpace: '¡No hay espacio para el resultado!',
+    notWanted: 'Ese cliente no pidió eso', blocked: 'No cabe ahí', full: '¡El tablero está lleno! Tira algo a la basura',
+    lostHeart: '¡Un cliente se fue enfadado!',
+    sameMakes: '+ igual =', combos: 'Recetas especiales (mezcla dos distintos)',
+    bookHelp: 'Junta dos ingredientes iguales para subir de nivel. Algunas recetas especiales mezclan dos distintos.',
+    sizes: 'Cada comida ocupa su propio espacio: 1×1, 2×1, 1×2 o 2×2.',
+    skip: 'Saltar', nextBtn: 'Siguiente', start: '¡A cocinar!',
+    t1: '¡Bienvenido a Gastronomio! Arrastra un <b>azúcar</b> encima del otro <b>azúcar</b> para mezclarlos.',
+    t2: '¡Hiciste un <b>caramelo</b>! Tu cliente lo pidió: arrástralo hasta el cliente.',
+    t3: 'Ahora mezcla dos <b>caramelos</b>. La <b>paleta</b> es más grande: ocupa 2 casillas.',
+    t4: '¡Perfecto! Entrégale la <b>paleta</b> al cliente.',
+    t5: 'Ese <b>pescado</b> ocupa espacio que necesitas. Arrástralo al <b>bote de basura</b>.',
+    t6: 'Los ingredientes aparecen solos y llegan hasta <b>3 clientes</b>. Atiéndelos antes de que se acabe su paciencia o perderás un corazón. ¡Mira el <b>Recetario</b> si olvidas una receta!',
+    lang: 'EN',
+  },
+  en: {
+    play: 'Play!', tutorial: 'Tutorial', recipes: 'Recipe book', resume: 'Resume',
+    menu: 'Menu', restart: 'Restart', again: 'Play again', close: 'Close',
+    tagline: 'Mix ingredients, cook dishes and make your customers happy',
+    day: 'Day', served: 'Customers', best: 'Best', coins: 'Coins',
+    next: 'Next ingredient', paused: 'Paused',
+    gameOver: 'Shift over!', finalScore: 'You earned {c} coins and reached day {d}.',
+    newDay: 'Day {d}! You get a heart back ❤️',
+    noRecipe: 'Those two don\u2019t mix', noSpace: 'No room for the result!',
+    notWanted: 'That customer didn\u2019t order that', blocked: 'It doesn\u2019t fit there', full: 'The board is full! Throw something away',
+    lostHeart: 'A customer left angry!',
+    sameMakes: '+ same =', combos: 'Special recipes (mix two different ones)',
+    bookHelp: 'Merge two identical ingredients to level them up. Some special recipes mix two different ones.',
+    sizes: 'Each food takes its own space: 1×1, 2×1, 1×2 or 2×2.',
+    skip: 'Skip', nextBtn: 'Next', start: 'Let\u2019s cook!',
+    t1: 'Welcome to Gastronomio! Drag a <b>sugar</b> onto the other <b>sugar</b> to mix them.',
+    t2: 'You made a <b>candy</b>! Your customer ordered it: drag it to the customer.',
+    t3: 'Now mix two <b>candies</b>. The <b>lollipop</b> is bigger: it takes 2 cells.',
+    t4: 'Perfect! Hand the <b>lollipop</b> to the customer.',
+    t5: 'That <b>fish</b> takes space you need. Drag it to the <b>trash bin</b>.',
+    t6: 'Ingredients appear on their own and up to <b>3 customers</b> come in. Serve them before their patience runs out or you lose a heart. Check the <b>Recipe book</b> if you forget a recipe!',
+    lang: 'ES',
+  },
+};
+
+let lang = localStorage.getItem('gm_lang') || 'es';
+if (!STR[lang]) lang = 'es';
+
+export function getLang() { return lang; }
+export function setLang(l) { lang = l; localStorage.setItem('gm_lang', l); document.documentElement.lang = l; }
+export function t(key, vars) {
+  let s = STR[lang][key] ?? STR.es[key] ?? key;
+  if (vars) for (const k in vars) s = s.replace('{' + k + '}', vars[k]);
+  return s;
+}
+document.documentElement.lang = lang;

@@ -1,0 +1,8 @@
+[package]
+name = "gastronomio"
+version = "0.1.0"
+edition = "2021"
+description = "Gastronomio game logic: board, merges, customers (no dependencies, C ABI for the web)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]

@@ -1,0 +1,845 @@
+//! Gastronomio game logic.
+//!
+//! Everything that decides the game lives here: the 6x8 board, item
+//! footprints, merge recipes, ingredient spawning, customers, patience,
+//! coins, hearts and days. The web front end (three.js) only draws the
+//! state and forwards player gestures.
+//!
+//! No dependencies and no wasm-bindgen: the module exports a tiny C ABI
+//! (`gm_*`) and two flat `i32` buffers (state + events) that JavaScript
+//! reads straight out of linear memory. That keeps the .wasm a few KB.
+
+pub const COLS: i32 = 6;
+pub const ROWS: i32 = 8;
+pub const CELLS: usize = (COLS * ROWS) as usize;
+pub const MAX_CUSTOMERS: usize = 3;
+
+/// Category of an ingredient chain. `SPECIAL` holds the cross recipes.
+pub const CAT_CANDY: u8 = 0;
+pub const CAT_VEGGIE: u8 = 1;
+pub const CAT_FISH: u8 = 2;
+pub const CAT_MEAT: u8 = 3;
+pub const CAT_SPECIAL: u8 = 4;
+pub const CHAIN_CATS: u8 = 4;
+pub const CHAIN_LEN: u8 = 5;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Kind {
+    pub cat: u8,
+    pub tier: u8,
+    pub w: u8,
+    pub h: u8,
+    /// Kind made by merging two of these, or -1 at the end of a chain.
+    pub next: i16,
+}
+
+const fn k(cat: u8, tier: u8, w: u8, h: u8, next: i16) -> Kind {
+    Kind { cat, tier, w, h, next }
+}
+
+/// Item table. The web side keeps its names and models in the same order
+/// (web/src/items.js) and checks the count at start-up.
+pub const KINDS: [Kind; 23] = [
+    // Candy: sugar -> candy -> lollipop -> popsicle -> cake
+    k(CAT_CANDY, 1, 1, 1, 1),
+    k(CAT_CANDY, 2, 1, 1, 2),
+    k(CAT_CANDY, 3, 1, 2, 3),
+    k(CAT_CANDY, 4, 1, 2, 4),
+    k(CAT_CANDY, 5, 2, 2, -1),
+    // Veggies: sprout -> carrot -> tomato -> salad -> veggie pizza
+    k(CAT_VEGGIE, 1, 1, 1, 6),
+    k(CAT_VEGGIE, 2, 1, 1, 7),
+    k(CAT_VEGGIE, 3, 1, 1, 8),
+    k(CAT_VEGGIE, 4, 2, 1, 9),
+    k(CAT_VEGGIE, 5, 2, 2, -1),
+    // Fish: shrimp -> fish -> grilled fish -> sushi -> sushi board
+    k(CAT_FISH, 1, 1, 1, 11),
+    k(CAT_FISH, 2, 2, 1, 12),
+    k(CAT_FISH, 3, 2, 1, 13),
+    k(CAT_FISH, 4, 2, 1, 14),
+    k(CAT_FISH, 5, 2, 2, -1),
+    // Meat: sausage -> drumstick -> steak -> burger -> roast chicken
+    k(CAT_MEAT, 1, 1, 1, 16),
+    k(CAT_MEAT, 2, 1, 2, 17),
+    k(CAT_MEAT, 3, 1, 2, 18),
+    k(CAT_MEAT, 4, 1, 2, 19),
+    k(CAT_MEAT, 5, 2, 2, -1),
+    // Specials (cross recipes, see COMBOS)
+    k(CAT_SPECIAL, 4, 2, 2, -1), // seafood plate
+    k(CAT_SPECIAL, 4, 2, 2, -1), // steak with salad
+    k(CAT_SPECIAL, 3, 1, 1, -1), // shrimp cocktail
+];
+
+/// Cross-category recipes: (a, b, result). Order of a and b does not matter.
+pub const COMBOS: [(u8, u8, u8); 3] = [(12, 8, 20), (17, 8, 21), (10, 7, 22)];
+
+pub fn chain_kind(cat: u8, tier: u8) -> u8 {
+    cat * CHAIN_LEN + tier - 1
+}
+
+pub fn value(kind: u8) -> i32 {
+    let kd = KINDS[kind as usize];
+    let base = match kd.tier {
+        1 => 2,
+        2 => 6,
+        3 => 14,
+        4 => 30,
+        _ => 64,
+    };
+    if kd.cat == CAT_SPECIAL {
+        base + 24
+    } else {
+        base
+    }
+}
+
+pub fn recipe(a: u8, b: u8) -> Option<u8> {
+    if a == b {
+        let n = KINDS[a as usize].next;
+        return if n >= 0 { Some(n as u8) } else { None };
+    }
+    COMBOS
+        .iter()
+        .find(|&&(x, y, _)| (x == a && y == b) || (x == b && y == a))
+        .map(|c| c.2)
+}
+
+// ----------------------------------------------------------------------------
+// Events (4 x i32 each)
+
+pub const EV_SPAWN: i32 = 1; // id, kind, -
+pub const EV_MERGE: i32 = 2; // new_id, src_id, dst_id
+pub const EV_MOVE: i32 = 3; // id, x, y
+pub const EV_TRASH: i32 = 4; // id, kind, -
+pub const EV_SERVE: i32 = 5; // item_id, slot, kind
+pub const EV_ARRIVE: i32 = 6; // slot, -, -
+pub const EV_LEAVE: i32 = 7; // slot, happy(1/0), coins earned
+pub const EV_HEART: i32 = 8; // hearts left
+pub const EV_DAY: i32 = 9; // new day
+pub const EV_OVER: i32 = 10; // final coins
+pub const EV_FULL: i32 = 11; // board had no room for a spawn
+pub const EV_FAIL: i32 = 12; // reason code (FAIL_*), id, -
+
+pub const FAIL_NO_RECIPE: i32 = 1;
+pub const FAIL_NO_SPACE: i32 = 2;
+pub const FAIL_NOT_WANTED: i32 = 3;
+pub const FAIL_BLOCKED: i32 = 4;
+
+// ----------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug)]
+pub struct Item {
+    pub id: i32,
+    pub kind: u8,
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Customer {
+    pub active: bool,
+    pub look: u8,
+    pub wants: [i16; 2],
+    pub done: [bool; 2],
+    pub patience: i32,
+    pub patience_max: i32,
+}
+
+pub struct Game {
+    rng: u32,
+    pub cells: [i32; CELLS],
+    pub items: Vec<Item>,
+    next_id: i32,
+    pub coins: i32,
+    pub hearts: i32,
+    pub day: i32,
+    pub served_today: i32,
+    pub goal: i32,
+    pub game_over: bool,
+    pub paused: bool,
+    pub tutorial: bool,
+    spawn_timer: i32,
+    pub customers: [Customer; MAX_CUSTOMERS],
+    arrive_timer: [i32; MAX_CUSTOMERS],
+    full_cooldown: i32,
+    pub events: Vec<i32>,
+    state: Vec<i32>,
+}
+
+pub const ST_ITEMS: usize = 16;
+pub const ST_CUSTOMERS: usize = ST_ITEMS + CELLS * 4;
+pub const ST_LEN: usize = ST_CUSTOMERS + MAX_CUSTOMERS * 8;
+
+impl Game {
+    pub fn new(seed: u32, tutorial: bool) -> Game {
+        let mut g = Game {
+            rng: seed.max(1),
+            cells: [0; CELLS],
+            items: Vec::with_capacity(CELLS),
+            next_id: 1,
+            coins: 0,
+            hearts: 3,
+            day: 1,
+            served_today: 0,
+            goal: 0,
+            game_over: false,
+            paused: tutorial,
+            tutorial,
+            spawn_timer: 0,
+            customers: [Customer::default(); MAX_CUSTOMERS],
+            arrive_timer: [1500, 9000, 16000],
+            full_cooldown: 0,
+            events: Vec::with_capacity(64),
+            state: vec![0; ST_LEN],
+        };
+        g.goal = g.day_goal();
+        if tutorial {
+            g.setup_tutorial();
+        } else {
+            for _ in 0..7 {
+                g.spawn_ingredient();
+            }
+            g.events.clear();
+        }
+        g
+    }
+
+    fn setup_tutorial(&mut self) {
+        self.place(0, 1, 4); // sugar
+        self.place(0, 3, 4); // sugar
+        self.place(1, 0, 6); // candy
+        self.place(1, 1, 6); // candy
+        self.place(11, 3, 1); // fish (to throw away)
+        self.place(6, 5, 6); // carrot
+        self.place(15, 4, 7); // sausage
+        self.place(10, 0, 1); // shrimp
+        self.customers[0] = Customer {
+            active: true,
+            look: 2,
+            wants: [1, 2],
+            done: [false, false],
+            patience: 90_000,
+            patience_max: 90_000,
+        };
+        self.arrive_timer = [i32::MAX; MAX_CUSTOMERS];
+    }
+
+    // --- random ------------------------------------------------------------
+    fn rand(&mut self) -> u32 {
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng = x;
+        x
+    }
+    fn range(&mut self, n: u32) -> u32 {
+        if n == 0 {
+            0
+        } else {
+            self.rand() % n
+        }
+    }
+    fn chance(&mut self, percent: u32) -> bool {
+        self.range(100) < percent
+    }
+
+    // --- difficulty ----------------------------------------------------------
+    fn day_goal(&self) -> i32 {
+        3 + self.day * 2
+    }
+    fn spawn_interval(&self) -> i32 {
+        (4200 - (self.day - 1) * 250).max(1900)
+    }
+    pub fn max_customers(&self) -> usize {
+        if self.tutorial {
+            1
+        } else if self.day == 1 {
+            2
+        } else {
+            3
+        }
+    }
+
+    // --- board ----------------------------------------------------------------
+    fn idx(x: i32, y: i32) -> usize {
+        (y * COLS + x) as usize
+    }
+
+    pub fn item(&self, id: i32) -> Option<Item> {
+        self.items.iter().copied().find(|it| it.id == id)
+    }
+
+    /// Whether `kind` fits with its top-left corner at (x, y), treating the
+    /// cells of the items in `ignore` as free.
+    pub fn fits(&self, kind: u8, x: i32, y: i32, ignore: &[i32]) -> bool {
+        let kd = KINDS[kind as usize];
+        if x < 0 || y < 0 || x + kd.w as i32 > COLS || y + kd.h as i32 > ROWS {
+            return false;
+        }
+        for dy in 0..kd.h as i32 {
+            for dx in 0..kd.w as i32 {
+                let c = self.cells[Self::idx(x + dx, y + dy)];
+                if c != 0 && !ignore.contains(&c) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn stamp(&mut self, it: Item, value: i32) {
+        let kd = KINDS[it.kind as usize];
+        for dy in 0..kd.h as i32 {
+            for dx in 0..kd.w as i32 {
+                self.cells[Self::idx(it.x + dx, it.y + dy)] = value;
+            }
+        }
+    }
+
+    pub fn place(&mut self, kind: u8, x: i32, y: i32) -> i32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        let it = Item { id, kind, x, y };
+        self.stamp(it, id);
+        self.items.push(it);
+        id
+    }
+
+    fn remove(&mut self, id: i32) -> Option<Item> {
+        let pos = self.items.iter().position(|it| it.id == id)?;
+        let it = self.items.swap_remove(pos);
+        self.stamp(it, 0);
+        Some(it)
+    }
+
+    fn ev(&mut self, t: i32, a: i32, b: i32, c: i32) {
+        self.events.extend_from_slice(&[t, a, b, c]);
+    }
+
+    fn fail(&mut self, code: i32, id: i32) -> i32 {
+        self.ev(EV_FAIL, code, id, 0);
+        -code
+    }
+
+    // --- player actions --------------------------------------------------------
+    pub fn move_item(&mut self, id: i32, x: i32, y: i32) -> i32 {
+        if self.game_over {
+            return -FAIL_BLOCKED;
+        }
+        let Some(it) = self.item(id) else { return -FAIL_BLOCKED };
+        if !self.fits(it.kind, x, y, &[id]) {
+            return self.fail(FAIL_BLOCKED, id);
+        }
+        self.stamp(it, 0);
+        let moved = Item { x, y, ..it };
+        self.stamp(moved, id);
+        if let Some(slot) = self.items.iter_mut().find(|i| i.id == id) {
+            *slot = moved;
+        }
+        self.ev(EV_MOVE, id, x, y);
+        0
+    }
+
+    /// Anchors whose footprint covers the given item's top-left cell.
+    fn anchors_over(&self, kind: u8, it: Item, out: &mut Vec<(i32, i32)>) {
+        let kd = KINDS[kind as usize];
+        for dy in 0..kd.h as i32 {
+            for dx in 0..kd.w as i32 {
+                out.push((it.x - dx, it.y - dy));
+            }
+        }
+    }
+
+    pub fn merge(&mut self, src: i32, dst: i32) -> i32 {
+        if self.game_over || src == dst {
+            return -FAIL_BLOCKED;
+        }
+        let (Some(a), Some(b)) = (self.item(src), self.item(dst)) else {
+            return -FAIL_BLOCKED;
+        };
+        let Some(result) = recipe(a.kind, b.kind) else {
+            return self.fail(FAIL_NO_RECIPE, src);
+        };
+        let ignore = [src, dst];
+        let mut cand = Vec::with_capacity(16);
+        self.anchors_over(result, b, &mut cand);
+        self.anchors_over(result, a, &mut cand);
+        let spot = cand
+            .into_iter()
+            .find(|&(x, y)| self.fits(result, x, y, &ignore))
+            .or_else(|| {
+                // Nearest free spot to the target.
+                let mut best = None;
+                let mut best_d = i32::MAX;
+                for y in 0..ROWS {
+                    for x in 0..COLS {
+                        if self.fits(result, x, y, &ignore) {
+                            let d = (x - b.x).abs() + (y - b.y).abs();
+                            if d < best_d {
+                                best_d = d;
+                                best = Some((x, y));
+                            }
+                        }
+                    }
+                }
+                best
+            });
+        let Some((x, y)) = spot else {
+            return self.fail(FAIL_NO_SPACE, src);
+        };
+        self.remove(src);
+        self.remove(dst);
+        let id = self.place(result, x, y);
+        self.ev(EV_MERGE, id, src, dst);
+        id
+    }
+
+    pub fn trash(&mut self, id: i32) -> i32 {
+        if self.game_over {
+            return -FAIL_BLOCKED;
+        }
+        match self.remove(id) {
+            Some(it) => {
+                self.ev(EV_TRASH, id, it.kind as i32, 0);
+                0
+            }
+            None => -FAIL_BLOCKED,
+        }
+    }
+
+    pub fn serve(&mut self, id: i32, slot: usize) -> i32 {
+        if self.game_over || slot >= MAX_CUSTOMERS {
+            return -FAIL_BLOCKED;
+        }
+        let Some(it) = self.item(id) else { return -FAIL_BLOCKED };
+        let c = self.customers[slot];
+        if !c.active {
+            return self.fail(FAIL_NOT_WANTED, id);
+        }
+        let Some(i) = (0..2).find(|&i| c.wants[i] == it.kind as i16 && !c.done[i]) else {
+            return self.fail(FAIL_NOT_WANTED, id);
+        };
+        self.remove(id);
+        self.customers[slot].done[i] = true;
+        self.ev(EV_SERVE, id, slot as i32, it.kind as i32);
+        let c = self.customers[slot];
+        let complete = (0..2).all(|i| c.wants[i] < 0 || c.done[i]);
+        if complete {
+            let mut pay = 0;
+            for w in c.wants {
+                if w >= 0 {
+                    pay += value(w as u8);
+                }
+            }
+            // Tip up to +50% for a quick service.
+            let tip = pay * c.patience.max(0) / c.patience_max.max(1) / 2;
+            pay += tip;
+            self.coins += pay;
+            self.customers[slot].active = false;
+            self.arrive_timer[slot] = 2500 + self.range(3000) as i32;
+            self.ev(EV_LEAVE, slot as i32, 1, pay);
+            if !self.tutorial {
+                self.served_today += 1;
+                if self.served_today >= self.goal {
+                    self.day += 1;
+                    self.served_today = 0;
+                    self.goal = self.day_goal();
+                    self.hearts = (self.hearts + 1).min(3);
+                    self.ev(EV_DAY, self.day, self.hearts, 0);
+                }
+            }
+        }
+        0
+    }
+
+    // --- simulation ------------------------------------------------------------
+    pub fn tick(&mut self, dt: i32) {
+        if self.paused || self.game_over {
+            return;
+        }
+        let dt = dt.clamp(0, 250);
+        self.spawn_timer += dt;
+        if self.spawn_timer >= self.spawn_interval() {
+            self.spawn_timer = 0;
+            self.spawn_ingredient();
+        }
+        if self.full_cooldown > 0 {
+            self.full_cooldown -= dt;
+        }
+        let max = self.max_customers();
+        for slot in 0..MAX_CUSTOMERS {
+            if self.customers[slot].active {
+                self.customers[slot].patience -= dt;
+                if self.customers[slot].patience <= 0 {
+                    self.customers[slot].active = false;
+                    self.arrive_timer[slot] = 3000 + self.range(3000) as i32;
+                    self.ev(EV_LEAVE, slot as i32, 0, 0);
+                    self.hearts -= 1;
+                    self.ev(EV_HEART, self.hearts, 0, 0);
+                    if self.hearts <= 0 {
+                        self.game_over = true;
+                        self.ev(EV_OVER, self.coins, self.day, 0);
+                        return;
+                    }
+                }
+            } else if slot < max {
+                self.arrive_timer[slot] -= dt;
+                if self.arrive_timer[slot] <= 0 {
+                    self.new_customer(slot);
+                }
+            }
+        }
+    }
+
+    fn random_order(&mut self, max_tier: u8) -> i16 {
+        if self.day >= 3 && self.chance(18) {
+            return COMBOS[self.range(COMBOS.len() as u32) as usize].2 as i16;
+        }
+        let cat = self.range(CHAIN_CATS as u32) as u8;
+        // Lower tiers are more common.
+        let span = (max_tier - 1) as u32; // tiers 2..=max_tier
+        let r = self.range(span * (span + 1) / 2);
+        let mut acc = 0;
+        let mut tier = 2;
+        for t in 0..span {
+            acc += span - t;
+            if r < acc {
+                tier = 2 + t as u8;
+                break;
+            }
+        }
+        chain_kind(cat, tier) as i16
+    }
+
+    fn new_customer(&mut self, slot: usize) {
+        let max_tier = (2 + self.day).min(5) as u8;
+        let a = self.random_order(max_tier);
+        let two = self.day >= 2 && self.chance(30 + 5 * self.day.min(6) as u32);
+        let b = if two {
+            let mut b = self.random_order(max_tier.min(4));
+            if b == a && KINDS[a as usize].tier >= 4 {
+                b = chain_kind(self.range(4) as u8, 2) as i16;
+            }
+            b
+        } else {
+            -1
+        };
+        let mut patience = 60_000;
+        for w in [a, b] {
+            if w >= 0 {
+                patience += 9_000 * KINDS[w as usize].tier as i32;
+            }
+        }
+        let scale = (100 - (self.day - 1) * 5).max(60);
+        patience = patience * scale / 100;
+        let look = self.range(8) as u8;
+        self.customers[slot] = Customer {
+            active: true,
+            look,
+            wants: [a, b],
+            done: [false, b < 0],
+            patience,
+            patience_max: patience,
+        };
+        self.ev(EV_ARRIVE, slot as i32, 0, 0);
+    }
+
+    pub fn spawn_ingredient(&mut self) -> i32 {
+        // Lean towards what customers are asking for.
+        let mut wanted = [0u8; 8];
+        let mut n = 0;
+        for c in self.customers {
+            if c.active {
+                for i in 0..2 {
+                    if c.wants[i] >= 0 && !c.done[i] {
+                        let kd = KINDS[c.wants[i] as usize];
+                        if kd.cat != CAT_SPECIAL {
+                            wanted[n] = kd.cat;
+                            n += 1;
+                        } else {
+                            for &(x, y, r) in COMBOS.iter() {
+                                if r as i16 == c.wants[i] && n + 2 <= wanted.len() {
+                                    wanted[n] = KINDS[x as usize].cat;
+                                    wanted[n + 1] = KINDS[y as usize].cat;
+                                    n += 2;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let cat = if n > 0 && self.chance(60) {
+            wanted[self.range(n as u32) as usize]
+        } else {
+            self.range(CHAIN_CATS as u32) as u8
+        };
+        let tier = if self.chance(22) { 2 } else { 1 };
+        let mut kind = chain_kind(cat, tier);
+        let mut spots = self.free_spots(kind);
+        if spots.is_empty() && tier == 2 {
+            kind = chain_kind(cat, 1);
+            spots = self.free_spots(kind);
+        }
+        if spots.is_empty() {
+            if self.full_cooldown <= 0 {
+                self.full_cooldown = 6000;
+                self.ev(EV_FULL, 0, 0, 0);
+            }
+            return 0;
+        }
+        let (x, y) = spots[self.range(spots.len() as u32) as usize];
+        let id = self.place(kind, x, y);
+        self.ev(EV_SPAWN, id, kind as i32, 0);
+        id
+    }
+
+    fn free_spots(&self, kind: u8) -> Vec<(i32, i32)> {
+        let mut v = Vec::new();
+        for y in 0..ROWS {
+            for x in 0..COLS {
+                if self.fits(kind, x, y, &[]) {
+                    v.push((x, y));
+                }
+            }
+        }
+        v
+    }
+
+    // --- state export -------------------------------------------------------------
+    pub fn write_state(&mut self) -> &[i32] {
+        let spawn = self.spawn_timer * 1000 / self.spawn_interval().max(1);
+        let maxc = self.max_customers() as i32;
+        let s = &mut self.state;
+        s.iter_mut().for_each(|v| *v = 0);
+        s[0] = self.coins;
+        s[1] = self.hearts;
+        s[2] = self.day;
+        s[3] = self.served_today;
+        s[4] = self.goal;
+        s[5] = self.game_over as i32;
+        s[6] = spawn;
+        s[7] = self.items.len() as i32;
+        s[8] = maxc;
+        s[9] = self.paused as i32;
+        s[10] = self.tutorial as i32;
+        for (i, it) in self.items.iter().enumerate() {
+            let o = ST_ITEMS + i * 4;
+            s[o] = it.id;
+            s[o + 1] = it.kind as i32;
+            s[o + 2] = it.x;
+            s[o + 3] = it.y;
+        }
+        for (i, c) in self.customers.iter().enumerate() {
+            let o = ST_CUSTOMERS + i * 8;
+            s[o] = c.active as i32;
+            s[o + 1] = c.look as i32;
+            s[o + 2] = c.wants[0] as i32;
+            s[o + 3] = c.wants[1] as i32;
+            s[o + 4] = c.done[0] as i32;
+            s[o + 5] = c.done[1] as i32;
+            s[o + 6] = c.patience.max(0);
+            s[o + 7] = c.patience_max;
+        }
+        &self.state
+    }
+}
+
+// ============================================================================
+// C ABI for the web build. Single-threaded wasm, so one global game.
+
+static mut GAME: Option<Game> = None;
+
+fn game() -> &'static mut Game {
+    // SAFETY: wasm32 build is single-threaded and the JS side never re-enters.
+    unsafe {
+        let g = &mut *core::ptr::addr_of_mut!(GAME);
+        g.get_or_insert_with(|| Game::new(1, false))
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn gm_init(seed: u32, tutorial: i32) {
+    // SAFETY: see `game`.
+    unsafe {
+        *core::ptr::addr_of_mut!(GAME) = Some(Game::new(seed, tutorial != 0));
+    }
+}
+#[no_mangle]
+pub extern "C" fn gm_tick(dt_ms: i32) {
+    game().tick(dt_ms)
+}
+#[no_mangle]
+pub extern "C" fn gm_move(id: i32, x: i32, y: i32) -> i32 {
+    game().move_item(id, x, y)
+}
+#[no_mangle]
+pub extern "C" fn gm_merge(src: i32, dst: i32) -> i32 {
+    game().merge(src, dst)
+}
+#[no_mangle]
+pub extern "C" fn gm_trash(id: i32) -> i32 {
+    game().trash(id)
+}
+#[no_mangle]
+pub extern "C" fn gm_serve(id: i32, slot: i32) -> i32 {
+    game().serve(id, slot.max(0) as usize)
+}
+#[no_mangle]
+pub extern "C" fn gm_set_paused(p: i32) {
+    game().paused = p != 0
+}
+#[no_mangle]
+pub extern "C" fn gm_can_fit(kind: i32, x: i32, y: i32, ignore: i32) -> i32 {
+    game().fits(kind as u8, x, y, &[ignore]) as i32
+}
+#[no_mangle]
+pub extern "C" fn gm_recipe(a: i32, b: i32) -> i32 {
+    recipe(a as u8, b as u8).map(|r| r as i32).unwrap_or(-1)
+}
+#[no_mangle]
+pub extern "C" fn gm_state_ptr() -> *const i32 {
+    game().write_state().as_ptr()
+}
+#[no_mangle]
+pub extern "C" fn gm_state_len() -> i32 {
+    ST_LEN as i32
+}
+#[no_mangle]
+pub extern "C" fn gm_events_ptr() -> *const i32 {
+    game().events.as_ptr()
+}
+#[no_mangle]
+pub extern "C" fn gm_events_len() -> i32 {
+    game().events.len() as i32
+}
+#[no_mangle]
+pub extern "C" fn gm_events_clear() {
+    game().events.clear()
+}
+#[no_mangle]
+pub extern "C" fn gm_kind_count() -> i32 {
+    KINDS.len() as i32
+}
+/// cat | tier<<4 | w<<8 | h<<12 | (next+1)<<16
+#[no_mangle]
+pub extern "C" fn gm_kind_info(kind: i32) -> i32 {
+    let kd = KINDS[kind as usize];
+    kd.cat as i32
+        | (kd.tier as i32) << 4
+        | (kd.w as i32) << 8
+        | (kd.h as i32) << 12
+        | (kd.next as i32 + 1) << 16
+}
+#[no_mangle]
+pub extern "C" fn gm_kind_value(kind: i32) -> i32 {
+    value(kind as u8)
+}
+#[no_mangle]
+pub extern "C" fn gm_combo_count() -> i32 {
+    COMBOS.len() as i32
+}
+/// a | b<<8 | result<<16
+#[no_mangle]
+pub extern "C" fn gm_combo(i: i32) -> i32 {
+    let (a, b, r) = COMBOS[i as usize];
+    a as i32 | (b as i32) << 8 | (r as i32) << 16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chains_are_consistent() {
+        for (i, kd) in KINDS.iter().enumerate() {
+            if kd.next >= 0 {
+                let n = KINDS[kd.next as usize];
+                assert_eq!(n.cat, kd.cat, "kind {i}");
+                assert_eq!(n.tier, kd.tier + 1, "kind {i}");
+            }
+        }
+        assert_eq!(chain_kind(CAT_MEAT, 5), 19);
+    }
+
+    #[test]
+    fn merge_two_sugars_makes_candy() {
+        let mut g = Game::new(7, true);
+        let sugars: Vec<i32> = g.items.iter().filter(|i| i.kind == 0).map(|i| i.id).collect();
+        let id = g.merge(sugars[0], sugars[1]);
+        assert!(id > 0);
+        assert_eq!(g.item(id).unwrap().kind, 1);
+        assert_eq!(g.items.iter().filter(|i| i.kind == 0).count(), 0);
+    }
+
+    #[test]
+    fn tall_result_needs_room() {
+        let mut g = Game::new(3, true);
+        g.items.clear();
+        g.cells = [0; CELLS];
+        let a = g.place(1, 0, 7);
+        let b = g.place(1, 1, 7);
+        // Lollipop is 1x2: bottom row only has height 1, so it must go up.
+        let id = g.merge(a, b);
+        let it = g.item(id).unwrap();
+        assert_eq!(it.kind, 2);
+        assert_eq!(it.y, 6);
+        assert!(g.fits(0, 0, 7, &[]) || g.fits(0, 1, 7, &[]));
+    }
+
+    #[test]
+    fn full_board_blocks_big_merge() {
+        let mut g = Game::new(3, true);
+        g.items.clear();
+        g.cells = [0; CELLS];
+        // Fill board with shrimp except two popsicles (1x2) side by side.
+        let a = g.place(3, 0, 0);
+        let b = g.place(3, 1, 0);
+        for y in 0..ROWS {
+            for x in 0..COLS {
+                if g.fits(10, x, y, &[]) {
+                    g.place(10, x, y);
+                }
+            }
+        }
+        // Cake is 2x2 and fits exactly where the popsicles were.
+        assert!(g.merge(a, b) > 0);
+        // Two cakes cannot merge (end of chain).
+        let cakes: Vec<i32> = g.items.iter().filter(|i| i.kind == 4).map(|i| i.id).collect();
+        assert_eq!(cakes.len(), 1);
+    }
+
+    #[test]
+    fn combo_and_serve_flow() {
+        assert_eq!(recipe(8, 12), Some(20));
+        assert_eq!(recipe(1, 6), None);
+        let mut g = Game::new(9, true);
+        let candy = g.items.iter().find(|i| i.kind == 1).unwrap().id;
+        assert_eq!(g.serve(candy, 0), 0);
+        assert!(g.customers[0].active);
+        let candies: Vec<i32> = g.items.iter().filter(|i| i.kind == 1).map(|i| i.id).collect();
+        assert_eq!(candies.len(), 1);
+        let s: Vec<i32> = g.items.iter().filter(|i| i.kind == 0).map(|i| i.id).collect();
+        let c2 = g.merge(s[0], s[1]);
+        let lolly = g.merge(c2, candies[0]);
+        assert_eq!(g.item(lolly).unwrap().kind, 2);
+        assert_eq!(g.serve(lolly, 0), 0);
+        assert!(!g.customers[0].active);
+        assert!(g.coins > 0);
+    }
+
+    #[test]
+    fn long_simulation_is_stable() {
+        let mut g = Game::new(12345, false);
+        for _ in 0..20_000 {
+            g.tick(100);
+            g.events.clear();
+            if g.game_over {
+                break;
+            }
+        }
+        assert!(g.game_over, "nobody serves, so hearts run out");
+        assert!(g.items.len() <= CELLS);
+    }
+}

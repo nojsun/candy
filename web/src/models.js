@@ -1,0 +1,541 @@
+// Procedural low-poly food and customers.
+//
+// Every model is built from a few primitives, coloured per vertex and merged
+// into ONE BufferGeometry, so each item on the board is a single draw call
+// that shares one material. No textures, no downloads.
+
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+const PI = Math.PI;
+
+// ---------------------------------------------------------------------------
+// Builder with a transform stack
+
+class Builder {
+  constructor() {
+    this.parts = [];
+    this.stack = [new THREE.Matrix4()];
+  }
+  get top() { return this.stack[this.stack.length - 1]; }
+  push(pos = [0, 0, 0], rotY = 0, scale = 1) {
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(...pos),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY),
+      new THREE.Vector3(scale, scale, scale));
+    this.stack.push(this.top.clone().multiply(m));
+    return this;
+  }
+  pop() { this.stack.pop(); return this; }
+  add(geo, color, pos = [0, 0, 0], rot = [0, 0, 0], scl = [1, 1, 1]) {
+    let g = geo.index ? geo.toNonIndexed() : geo.clone();
+    for (const name of Object.keys(g.attributes)) {
+      if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+    }
+    const s = Array.isArray(scl) ? scl : [scl, scl, scl];
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(...pos),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)),
+      new THREE.Vector3(...s));
+    g.applyMatrix4(this.top.clone().multiply(m));
+    const c = new THREE.Color(color);
+    const n = g.attributes.position.count;
+    const arr = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    this.parts.push(g);
+    return this;
+  }
+  build() {
+    const g = mergeGeometries(this.parts, false);
+    this.parts.forEach((p) => p.dispose());
+    // Soft vertical gradient like the reference art: darker at the bottom.
+    g.computeBoundingBox();
+    const bb = g.boundingBox;
+    const pos = g.attributes.position, col = g.attributes.color;
+    const hgt = Math.max(1e-4, bb.max.y - bb.min.y);
+    for (let i = 0; i < pos.count; i++) {
+      const t = (pos.getY(i) - bb.min.y) / hgt;
+      const f = 0.82 + 0.22 * Math.min(1, t * 1.4);
+      col.setXYZ(i, col.getX(i) * f, col.getY(i) * f, col.getZ(i) * f);
+    }
+    return g;
+  }
+}
+
+// Shared primitive geometries (cloned on use).
+const cache = new Map();
+function memo(key, fn) {
+  if (!cache.has(key)) cache.set(key, fn());
+  return cache.get(key);
+}
+const SPH = (seg = 16) => memo('s' + seg, () => new THREE.SphereGeometry(0.5, seg, Math.round(seg * 0.75)));
+const DOME = () => memo('dome', () => new THREE.SphereGeometry(0.5, 18, 8, 0, PI * 2, 0, PI / 2));
+const CYL = (rt, rb, h, seg = 20) => memo(`c${rt},${rb},${h},${seg}`, () => new THREE.CylinderGeometry(rt, rb, h, seg));
+const CONE = (r, h, seg = 12) => memo(`k${r},${h},${seg}`, () => new THREE.ConeGeometry(r, h, seg));
+const RBOX = (w, h, d, r) => memo(`b${w},${h},${d},${r}`, () => new RoundedBoxGeometry(w, h, d, 2, r));
+const CAP = (r, l) => memo(`p${r},${l}`, () => new THREE.CapsuleGeometry(r, l, 4, 10));
+const TOR = (r, t, arc = PI * 2, seg = 18) => memo(`t${r},${t},${arc},${seg}`, () => new THREE.TorusGeometry(r, t, 8, seg, arc));
+const WEDGE = (r, a0, a) => memo(`w${r},${a0},${a}`, () => new THREE.CircleGeometry(r, 4, a0, a));
+
+// Palette
+const C = {
+  white: '#ffffff', cream: '#fff4e0', plate: '#f4f8ff', plateRim: '#cfe6ff',
+  pink: '#ff5c9d', pinkL: '#ffc2dc', red: '#ff3b3b', cherry: '#e8122d',
+  choco: '#6e3518', chocoL: '#9a4f25', wood: '#e0a465', woodD: '#b97738',
+  yellow: '#ffd84a', orange: '#ff8a1f', green: '#4ccf3f', greenD: '#2c9a2b', leaf: '#86e05a',
+  brown: '#8b5a2b', soil: '#5e3818', terracotta: '#ef7a4d',
+  fishBlue: '#3aa0ff', fishBlueD: '#1c74d9', belly: '#e2f4ff', golden: '#f2a433', goldenD: '#d97b1f',
+  salmon: '#ff8a5c', nori: '#1d3b2c', rice: '#fffdf6',
+  meat: '#de5b3a', meatD: '#8a3b1f', grill: '#4a1d0e', bone: '#fff3dc', bun: '#f7a53a',
+  lemon: '#ffe23d', black: '#1b1b22', glass: '#c3ecff', sauce: '#ff6f61',
+};
+
+// Deterministic jitter for sprinkles etc.
+function rng(seed) {
+  let s = seed >>> 0 || 1;
+  return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return ((s >>> 0) % 10000) / 10000; };
+}
+
+// ---------------------------------------------------------------------------
+// Reusable sub-models
+
+function plate(b, sx = 1, sz = 1, y = 0) {
+  b.add(CYL(0.5, 0.42, 0.08, 32), C.plate, [0, y + 0.04, 0], [0, 0, 0], [sx * 2, 1, sz * 2]);
+  b.add(TOR(0.47, 0.025, PI * 2, 32), C.plateRim, [0, y + 0.085, 0], [PI / 2, 0, 0], [sx * 2, sz * 2, 1]);
+}
+
+function woodBoard(b, w, d) {
+  b.add(RBOX(w, 0.12, d, 0.05), C.wood, [0, 0.06, 0]);
+  b.add(RBOX(w * 0.94, 0.02, d * 0.9, 0.01), '#eab47a', [0, 0.125, 0]);
+}
+
+function fishBody(b, body, bodyD, bellyC) {
+  b.add(SPH(18), body, [0, 0.32, 0], [0, 0, 0], [1.5, 0.62, 0.6]);
+  b.add(SPH(14), bellyC, [0.05, 0.25, 0], [0, 0, 0], [1.25, 0.4, 0.52]);
+  b.add(CONE(0.3, 0.42, 4), bodyD, [-0.86, 0.33, 0], [0, 0, -PI / 2], [1, 1, 0.3]);
+  b.add(CONE(0.16, 0.3, 4), bodyD, [-0.05, 0.66, 0], [0, 0, -0.4], [1, 1, 0.25]);
+  b.add(SPH(10), C.white, [0.48, 0.4, 0.2], [0, 0, 0], 0.17);
+  b.add(SPH(8), C.black, [0.52, 0.41, 0.26], [0, 0, 0], 0.09);
+}
+
+function maki(b, x, z, fill = C.salmon) {
+  b.add(CYL(0.2, 0.2, 0.26, 16), C.nori, [x, 0.26, z]);
+  b.add(CYL(0.165, 0.165, 0.02, 16), C.rice, [x, 0.395, z]);
+  b.add(CYL(0.07, 0.07, 0.025, 10), fill, [x, 0.405, z]);
+}
+
+function nigiri(b, x, z, rotY = 0) {
+  b.push([x, 0, z], rotY);
+  b.add(RBOX(0.3, 0.16, 0.46, 0.07), C.rice, [0, 0.21, 0]);
+  b.add(RBOX(0.34, 0.08, 0.52, 0.04), C.salmon, [0, 0.31, 0]);
+  for (let i = -1; i <= 1; i++) b.add(RBOX(0.35, 0.02, 0.03, 0.01), '#ffd2bf', [0, 0.355, i * 0.13]);
+  b.pop();
+}
+
+function shrimp(b, x, y, z, rotY = 0, s = 1) {
+  b.push([x, y, z], rotY, s);
+  b.add(TOR(0.28, 0.13, PI * 1.25, 14), '#ff8a65', [0, 0.14, 0], [-PI / 2, 0, 0]);
+  for (let i = 0; i < 4; i++) {
+    const a = 0.25 + i * 0.25 * PI;
+    b.add(TOR(0.13, 0.018, PI, 8), '#ffd0bd', [0.28 * Math.cos(a), 0.2, -0.28 * Math.sin(a)], [0, a + PI / 2, 0]);
+  }
+  b.add(CONE(0.15, 0.24, 4), '#ff6a3d', [-0.27, 0.14, 0.27], [PI / 2, 0, PI * 0.25], [1, 1, 0.35]);
+  b.add(SPH(8), C.black, [0.3, 0.24, 0.07], [0, 0, 0], 0.07);
+  b.pop();
+}
+
+function meatSteak(b, x, z, rotY = 0) {
+  b.push([x, 0, z], rotY);
+  b.add(SPH(16), C.meatD, [0, 0.17, 0], [0, 0, 0], [0.8, 0.22, 1.1]);
+  b.add(SPH(12), '#f0d7b0', [0.28, 0.18, -0.32], [0, 0, 0], [0.22, 0.18, 0.3]);
+  for (let i = -1; i <= 1; i++) b.add(RBOX(0.5, 0.02, 0.05, 0.01), C.grill, [0, 0.28, i * 0.22], [0, 0.5, 0]);
+  b.pop();
+}
+
+function broccoli(b, x, z, s = 1) {
+  b.push([x, 0, z], 0, s);
+  b.add(CYL(0.05, 0.07, 0.2, 8), '#9be36b', [0, 0.18, 0]);
+  b.add(SPH(10), C.greenD, [0, 0.32, 0], [0, 0, 0], 0.22);
+  b.add(SPH(10), C.green, [0.09, 0.3, 0.06], [0, 0, 0], 0.17);
+  b.add(SPH(10), C.green, [-0.09, 0.29, 0.05], [0, 0, 0], 0.16);
+  b.pop();
+}
+
+function bowlSalad(b, x, z, sx = 1) {
+  b.push([x, 0, z]);
+  b.add(CYL(0.7, 0.42, 0.42, 26), '#7b4a2a', [0, 0.21, 0], [0, 0, 0], [sx, 1, 1]);
+  b.add(SPH(16), C.leaf, [0, 0.42, 0], [0, 0, 0], [1.3 * sx, 0.38, 1.3]);
+  b.add(SPH(12), C.greenD, [-0.25 * sx, 0.5, -0.1], [0, 0, 0], [0.4, 0.2, 0.35]);
+  b.add(SPH(12), C.green, [0.3 * sx, 0.5, 0.12], [0, 0, 0], [0.45, 0.2, 0.35]);
+  b.add(SPH(10), C.red, [0.12 * sx, 0.56, -0.15], [0, 0, 0], 0.2);
+  b.add(SPH(10), C.red, [-0.3 * sx, 0.55, 0.18], [0, 0, 0], 0.18);
+  b.add(CYL(0.1, 0.1, 0.03, 12), '#c8f59a', [0.45 * sx, 0.56, -0.12], [0.3, 0, 0.2]);
+  b.add(CYL(0.1, 0.1, 0.03, 12), '#c8f59a', [-0.05, 0.58, 0.22], [-0.2, 0, 0.1]);
+  b.add(SPH(8), C.yellow, [-0.1 * sx, 0.57, 0], [0, 0, 0], [0.18, 0.08, 0.18]);
+  b.pop();
+}
+
+function lemonSlice(b, x, y, z) {
+  b.add(CYL(0.14, 0.14, 0.04, 14), C.lemon, [x, y, z]);
+  b.add(CYL(0.11, 0.11, 0.045, 14), '#fff6b0', [x, y + 0.002, z]);
+}
+
+function drumstick(b, x, z, rotY = 0, s = 1) {
+  b.push([x, 0, z], rotY, s);
+  b.add(SPH(16), C.goldenD, [0, 0.27, -0.2], [0, 0, 0], [0.62, 0.52, 0.85]);
+  b.add(SPH(12), C.golden, [0.04, 0.36, -0.25], [0, 0, 0], [0.42, 0.3, 0.55]);
+  b.add(CYL(0.065, 0.065, 0.45, 10), C.bone, [0, 0.22, 0.38], [PI / 2, 0, 0]);
+  b.add(SPH(10), C.bone, [0.06, 0.22, 0.62], [0, 0, 0], 0.17);
+  b.add(SPH(10), C.bone, [-0.06, 0.22, 0.62], [0, 0, 0], 0.17);
+  b.pop();
+}
+
+// ---------------------------------------------------------------------------
+// Item builders, same order as KINDS
+
+const BUILDERS = [
+  // 0 sugar
+  (b) => {
+    b.add(RBOX(0.55, 0.55, 0.55, 0.1), C.white, [-0.17, 0.28, 0.08], [0, 0.3, 0]);
+    b.add(RBOX(0.48, 0.48, 0.48, 0.09), '#fff0fa', [0.27, 0.24, -0.14], [0, -0.4, 0]);
+    b.add(RBOX(0.4, 0.4, 0.4, 0.08), '#ffe2f1', [0.03, 0.73, -0.02], [0.15, 0.8, 0.1]);
+  },
+  // 1 candy
+  (b) => {
+    b.add(SPH(18), C.pink, [0, 0.36, 0], [0, 0, 0], [1.0, 0.68, 0.68]);
+    b.add(SPH(14), C.white, [-0.2, 0.36, 0], [0, 0, 0], [0.12, 0.7, 0.7]);
+    b.add(SPH(14), C.white, [0.2, 0.36, 0], [0, 0, 0], [0.12, 0.7, 0.7]);
+    b.add(CONE(0.26, 0.4, 8), C.pinkL, [-0.66, 0.36, 0], [0, 0, -PI / 2]);
+    b.add(CONE(0.26, 0.4, 8), C.pinkL, [0.66, 0.36, 0], [0, 0, PI / 2]);
+  },
+  // 2 lollipop (1x2, lying)
+  (b) => {
+    b.add(CYL(0.05, 0.05, 1.0, 8), C.white, [0, 0.1, 0.5], [PI / 2, 0, 0]);
+    b.add(CYL(0.5, 0.5, 0.18, 32), C.red, [0, 0.16, -0.35]);
+    for (let i = 0; i < 8; i += 2) {
+      b.add(WEDGE(0.47, i * PI / 4 + 0.2, PI / 4), C.white, [0, 0.252, -0.35], [-PI / 2, 0, 0]);
+    }
+    b.add(CYL(0.12, 0.12, 0.2, 16), C.white, [0, 0.165, -0.35]);
+  },
+  // 3 popsicle (1x2, lying)
+  (b) => {
+    b.add(RBOX(0.2, 0.07, 0.6, 0.03), '#f2c27b', [0, 0.05, 0.55]);
+    b.add(RBOX(0.62, 0.32, 1.0, 0.15), C.choco, [0, 0.18, -0.15]);
+    b.add(RBOX(0.56, 0.06, 0.4, 0.03), C.pink, [0, 0.34, -0.42]);
+    const r = rng(3);
+    const cols = [C.yellow, C.white, '#5bd1ff', C.green, C.pinkL];
+    for (let i = 0; i < 9; i++) {
+      b.add(RBOX(0.1, 0.03, 0.035, 0.01), cols[i % cols.length],
+        [(r() - 0.5) * 0.45, 0.345, -0.6 + r() * 0.8], [0, r() * PI, 0]);
+    }
+  },
+  // 4 cake (2x2)
+  (b) => {
+    b.add(CYL(0.95, 0.95, 0.38, 32), C.pink, [0, 0.19, 0]);
+    b.add(CYL(0.97, 0.97, 0.09, 32), C.cream, [0, 0.42, 0]);
+    b.add(CYL(0.92, 0.92, 0.3, 32), '#ff7fb3', [0, 0.61, 0]);
+    b.add(CYL(0.94, 0.94, 0.06, 32), C.pinkL, [0, 0.79, 0]);
+    for (let i = 0; i < 7; i++) {
+      const a = i / 7 * PI * 2;
+      b.add(SPH(10), C.cherry, [Math.cos(a) * 0.7, 0.9, Math.sin(a) * 0.7], [0, 0, 0], 0.2);
+    }
+    for (let i = 0; i < 3; i++) {
+      const a = i / 3 * PI * 2 + 0.5;
+      const x = Math.cos(a) * 0.3, z = Math.sin(a) * 0.3;
+      b.add(CYL(0.045, 0.045, 0.36, 8), i % 2 ? '#7fd6ff' : C.white, [x, 1.0, z]);
+      b.add(CONE(0.06, 0.15, 8), '#ffb000', [x, 1.25, z]);
+    }
+  },
+  // 5 sprout
+  (b) => {
+    b.add(CYL(0.34, 0.26, 0.4, 16), C.terracotta, [0, 0.2, 0]);
+    b.add(CYL(0.37, 0.37, 0.08, 16), '#ff8f62', [0, 0.4, 0]);
+    b.add(CYL(0.31, 0.31, 0.04, 16), C.soil, [0, 0.43, 0]);
+    b.add(CYL(0.03, 0.035, 0.32, 6), C.greenD, [0, 0.58, 0]);
+    b.add(SPH(12), C.green, [-0.15, 0.74, 0], [0, 0, 0.5], [0.34, 0.09, 0.2]);
+    b.add(SPH(12), C.leaf, [0.15, 0.78, 0], [0, 0, -0.5], [0.34, 0.09, 0.2]);
+  },
+  // 6 carrot
+  (b) => {
+    b.add(CONE(0.24, 0.95, 14), C.orange, [-0.05, 0.25, 0], [0, 0.3, PI / 2]);
+    for (let i = -1; i <= 1; i++) {
+      b.add(CONE(0.07, 0.42, 6), C.green, [0.56, 0.3 + i * 0.02, i * 0.12], [i * 0.35, 0.3, -PI / 2 + 0.3]);
+    }
+    for (let i = 0; i < 3; i++) b.add(TOR(0.2 - i * 0.05, 0.012, PI, 10), '#e0700f', [-0.05 - i * 0.18 + 0.15, 0.25, 0], [0, PI / 2 + 0.3, 0]);
+  },
+  // 7 tomato
+  (b) => {
+    b.add(SPH(18), C.red, [0, 0.36, 0], [0, 0, 0], [0.8, 0.68, 0.8]);
+    for (let i = 0; i < 5; i++) {
+      const a = i / 5 * PI * 2;
+      b.add(SPH(8), C.greenD, [Math.cos(a) * 0.1, 0.69, Math.sin(a) * 0.1], [0, -a, 0], [0.26, 0.05, 0.08]);
+    }
+    b.add(CYL(0.03, 0.03, 0.14, 6), C.greenD, [0, 0.76, 0]);
+    b.add(SPH(10), '#ff8b80', [-0.17, 0.5, 0.2], [0, 0, 0], [0.16, 0.12, 0.1]);
+  },
+  // 8 salad (2x1)
+  (b) => { bowlSalad(b, 0, 0, 1.6); },
+  // 9 veggie pizza (2x2)
+  (b) => {
+    b.add(CYL(1, 1, 0.14, 36), '#f7b13c', [0, 0.07, 0]);
+    b.add(TOR(0.93, 0.1, PI * 2, 36), '#e8952a', [0, 0.15, 0], [PI / 2, 0, 0]);
+    b.add(CYL(0.86, 0.86, 0.04, 36), '#e8412c', [0, 0.16, 0]);
+    b.add(CYL(0.8, 0.8, 0.03, 36), C.yellow, [0, 0.19, 0]);
+    const r = rng(9);
+    for (let i = 0; i < 6; i++) {
+      const a = i / 6 * PI * 2 + 0.3, d = 0.5;
+      b.add(CYL(0.14, 0.14, 0.04, 14), C.red, [Math.cos(a) * d, 0.22, Math.sin(a) * d]);
+    }
+    for (let i = 0; i < 5; i++) {
+      const a = r() * PI * 2, d = 0.15 + r() * 0.6;
+      b.add(TOR(0.08, 0.025, PI * 2, 10), C.greenD, [Math.cos(a) * d, 0.23, Math.sin(a) * d], [PI / 2, 0, 0]);
+    }
+    for (let i = 0; i < 4; i++) {
+      const a = i / 4 * PI * 2 + 1.0, d = 0.28;
+      b.add(DOME(), '#e9d6c2', [Math.cos(a) * d, 0.21, Math.sin(a) * d], [0, 0, 0], [0.22, 0.2, 0.22]);
+    }
+    b.add(SPH(10), C.black, [0, 0.23, 0], [0, 0, 0], [0.12, 0.06, 0.12]);
+  },
+  // 10 shrimp
+  (b) => { shrimp(b, 0, 0, 0, 0, 1.2); },
+  // 11 fish (2x1, raw)
+  (b) => { fishBody(b, C.fishBlue, C.fishBlueD, C.belly); },
+  // 12 grilled fish (2x1)
+  (b) => {
+    plate(b, 1.05, 0.55);
+    b.push([0.0, 0.06, 0], 0, 0.95);
+    fishBody(b, C.golden, C.goldenD, '#ffd38a');
+    for (let i = 0; i < 3; i++) b.add(RBOX(0.05, 0.03, 0.32, 0.01), C.grill, [-0.35 + i * 0.3, 0.6, 0.02], [0, 0.5, 0]);
+    b.pop();
+    lemonSlice(b, 0.82, 0.12, 0.28);
+    b.add(SPH(8), C.green, [-0.75, 0.14, 0.3], [0, 0, 0], [0.18, 0.1, 0.14]);
+  },
+  // 13 sushi (2x1)
+  (b) => {
+    woodBoard(b, 1.9, 0.8);
+    b.push([0, 0.06, 0]);
+    maki(b, -0.68, 0); maki(b, -0.22, 0, '#7fd66b'); maki(b, 0.22, 0);
+    nigiri(b, 0.68, 0, 0.1);
+    b.pop();
+  },
+  // 14 sushi platter (2x2)
+  (b) => {
+    woodBoard(b, 1.9, 1.9);
+    b.push([0, 0.06, 0]);
+    const fills = [C.salmon, '#7fd66b', C.yellow];
+    for (let i = 0; i < 3; i++) { maki(b, -0.55 + i * 0.42, -0.5, fills[i]); maki(b, -0.55 + i * 0.42, -0.05, fills[(i + 1) % 3]); }
+    nigiri(b, -0.5, 0.52, PI / 2); nigiri(b, 0.05, 0.52, PI / 2);
+    b.add(SPH(10), '#9be36b', [0.66, 0.2, -0.45], [0, 0, 0], [0.22, 0.14, 0.22]);
+    b.add(CYL(0.2, 0.16, 0.1, 16), C.white, [0.62, 0.18, 0.5]);
+    b.add(CYL(0.16, 0.16, 0.02, 16), '#3a1d10', [0.62, 0.235, 0.5]);
+    b.add(CYL(0.025, 0.025, 1.4, 6), '#c0392b', [0.84, 0.22, 0.0], [PI / 2, 0, 0.05]);
+    b.add(CYL(0.025, 0.025, 1.4, 6), '#c0392b', [0.92, 0.22, 0.02], [PI / 2, 0, -0.05]);
+    b.pop();
+  },
+  // 15 sausage
+  (b) => {
+    b.add(CAP(0.17, 0.55), C.meat, [0, 0.19, -0.19], [0, 0.15, PI / 2]);
+    b.add(CAP(0.17, 0.55), '#e46a45', [0.02, 0.19, 0.19], [0, -0.1, PI / 2]);
+    for (let i = -1; i <= 1; i++) {
+      b.add(RBOX(0.04, 0.03, 0.24, 0.01), C.grill, [i * 0.2, 0.355, -0.19], [0, 0.35, 0]);
+      b.add(RBOX(0.04, 0.03, 0.24, 0.01), C.grill, [i * 0.2 + 0.02, 0.355, 0.19], [0, 0.35, 0]);
+    }
+  },
+  // 16 drumstick (1x2)
+  (b) => { drumstick(b, 0, 0, 0, 1.15); },
+  // 17 steak (1x2)
+  (b) => {
+    plate(b, 0.5, 0.95);
+    b.push([0, 0.06, -0.12]);
+    meatSteak(b, 0, 0);
+    b.pop();
+    broccoli(b, -0.12, 0.62, 0.9);
+    b.add(CYL(0.1, 0.1, 0.04, 12), C.orange, [0.18, 0.12, 0.55]);
+    b.add(CYL(0.1, 0.1, 0.04, 12), C.orange, [0.25, 0.14, 0.72], [0.2, 0, 0]);
+  },
+  // 18 burger meal (1x2)
+  (b) => {
+    b.push([0, 0, -0.32]);
+    b.add(CYL(0.38, 0.34, 0.12, 22), C.bun, [0, 0.07, 0]);
+    b.add(CYL(0.41, 0.41, 0.13, 22), '#6b3418', [0, 0.19, 0]);
+    b.add(RBOX(0.62, 0.03, 0.62, 0.01), C.yellow, [0, 0.27, 0], [0, 0.78, 0]);
+    b.add(CYL(0.43, 0.43, 0.04, 22), C.green, [0, 0.3, 0]);
+    b.add(CYL(0.36, 0.36, 0.05, 22), C.red, [0, 0.34, 0]);
+    b.add(DOME(), '#f5a83c', [0, 0.36, 0], [0, 0, 0], [0.82, 0.55, 0.82]);
+    const r = rng(18);
+    for (let i = 0; i < 6; i++) {
+      const a = r() * PI * 2, d = 0.08 + r() * 0.2;
+      b.add(SPH(6), C.cream, [Math.cos(a) * d, 0.62 - d * 0.4, Math.sin(a) * d], [0, a, 0], [0.06, 0.03, 0.03]);
+    }
+    b.pop();
+    b.push([0, 0, 0.45]);
+    b.add(RBOX(0.42, 0.36, 0.26, 0.04), C.red, [0, 0.18, 0]);
+    b.add(RBOX(0.44, 0.06, 0.27, 0.02), C.white, [0, 0.2, 0]);
+    for (let i = 0; i < 7; i++) {
+      b.add(RBOX(0.06, 0.34, 0.06, 0.015), C.yellow, [-0.15 + i * 0.05, 0.42 + (i % 2) * 0.04, (i % 3 - 1) * 0.05], [(i % 3 - 1) * 0.15, 0, (i - 3) * 0.06]);
+    }
+    b.pop();
+  },
+  // 19 roast chicken (2x2)
+  (b) => {
+    plate(b, 0.98, 0.98);
+    b.add(SPH(20), C.goldenD, [0, 0.42, 0], [0, 0, 0], [1.05, 0.7, 0.9]);
+    b.add(SPH(16), C.golden, [0, 0.52, -0.05], [0, 0, 0], [0.8, 0.45, 0.65]);
+    drumstick(b, -0.42, 0.25, 0.5, 0.6);
+    drumstick(b, 0.42, 0.25, -0.5, 0.6);
+    lemonSlice(b, -0.62, 0.12, -0.5); lemonSlice(b, 0.62, 0.12, -0.5);
+    for (let i = 0; i < 5; i++) b.add(SPH(8), C.black, [-0.65 + i * 0.32, 0.14, 0.72], [0, 0, 0], 0.12);
+    b.add(SPH(10), C.green, [0, 0.86, -0.05], [0, 0, 0], [0.2, 0.1, 0.2]);
+  },
+  // 20 seafood plate (2x2)
+  (b) => {
+    plate(b, 0.98, 0.98);
+    b.push([-0.1, 0.06, -0.3], 0.2, 0.75);
+    fishBody(b, C.golden, C.goldenD, '#ffd38a');
+    b.pop();
+    shrimp(b, 0.45, 0.06, 0.38, 0.8, 0.8);
+    shrimp(b, -0.05, 0.06, 0.48, 0.2, 0.75);
+    b.add(SPH(12), C.leaf, [-0.6, 0.14, 0.35], [0, 0, 0], [0.4, 0.12, 0.35]);
+    lemonSlice(b, 0.65, 0.13, -0.35);
+  },
+  // 21 steak & salad (2x2)
+  (b) => {
+    woodBoard(b, 1.9, 1.9);
+    b.push([0, 0.06, 0]);
+    meatSteak(b, -0.4, 0.05, 0.3);
+    bowlSalad(b, 0.5, -0.4, 1.0);
+    b.pop();
+    for (let i = 0; i < 3; i++) b.add(SPH(10), C.red, [0.25 + i * 0.25, 0.26, 0.55], [0, 0, 0], 0.22);
+    broccoli(b, -0.5, -0.6, 0.9);
+  },
+  // 22 shrimp cocktail
+  (b) => {
+    b.add(CYL(0.26, 0.28, 0.05, 18), C.glass, [0, 0.03, 0]);
+    b.add(CYL(0.05, 0.06, 0.25, 8), C.glass, [0, 0.17, 0]);
+    b.add(CYL(0.42, 0.14, 0.38, 20), C.glass, [0, 0.47, 0]);
+    b.add(CYL(0.39, 0.39, 0.05, 20), C.sauce, [0, 0.64, 0]);
+    b.add(SPH(10), C.leaf, [-0.15, 0.68, -0.1], [0, 0, 0], [0.35, 0.1, 0.3]);
+    shrimp(b, 0.28, 0.5, 0.1, -0.4, 0.6);
+    shrimp(b, -0.25, 0.5, 0.18, 2.2, 0.6);
+    lemonSlice(b, 0.0, 0.7, 0.2);
+  },
+];
+
+/**
+ * Build all item geometries, each fitted to its footprint (w x h cells),
+ * resting on y = 0 and centred on the origin.
+ */
+export function buildItemGeometries(kinds) {
+  if (kinds.length !== BUILDERS.length) {
+    console.warn('Item model count differs from the Rust table', kinds.length, BUILDERS.length);
+  }
+  return kinds.map((kd, i) => {
+    const b = new Builder();
+    (BUILDERS[i] || BUILDERS[0])(b);
+    const g = b.build();
+    g.computeBoundingBox();
+    const bb = g.boundingBox;
+    const sx = bb.max.x - bb.min.x, sy = bb.max.y - bb.min.y, sz = bb.max.z - bb.min.z;
+    const maxH = 0.55 + 0.25 * Math.max(kd.w, kd.h);
+    const s = Math.min((kd.w * 0.92) / sx, (kd.h * 0.92) / sz, maxH / sy);
+    g.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
+    g.scale(s, s, s);
+    g.computeBoundingSphere();
+    return g;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Customers
+
+const SKIN = ['#ffd9b8', '#f5c193', '#d99a6c', '#a8693f', '#7a4a2a', '#ffe3c9'];
+const HAIR = ['#3b2314', '#f2c14e', '#d9542b', '#1e1e1e', '#8c5a3c', '#ff7fbf', '#6b4bd1', '#e8e8e8'];
+const SHIRT = ['#ff6b6b', '#ffd93d', '#5ccf6a', '#4d96ff', '#c77dff', '#ff9f45', '#2ec4b6', '#f72585'];
+
+export const CUSTOMER_LOOKS = 8;
+
+export function buildCustomerGeometry(look) {
+  const b = new Builder();
+  const skin = SKIN[look % SKIN.length];
+  const hair = HAIR[(look * 3 + 1) % HAIR.length];
+  const shirt = SHIRT[look % SHIRT.length];
+  // body
+  b.add(CYL(0.36, 0.48, 0.75, 22), shirt, [0, 0.38, 0]);
+  b.add(DOME(), shirt, [0, 0.75, 0], [0, 0, 0], [0.73, 0.4, 0.73]);
+  b.add(CAP(0.1, 0.32), shirt, [-0.47, 0.55, 0.05], [0, 0, 0.35]);
+  b.add(CAP(0.1, 0.32), shirt, [0.47, 0.55, 0.05], [0, 0, -0.35]);
+  b.add(SPH(10), skin, [-0.56, 0.33, 0.07], [0, 0, 0], 0.18);
+  b.add(SPH(10), skin, [0.56, 0.33, 0.07], [0, 0, 0], 0.18);
+  if (look % 2 === 0) b.add(RBOX(0.36, 0.3, 0.05, 0.02), C.white, [0, 0.45, 0.43], [-0.15, 0, 0]);
+  // head
+  b.add(SPH(20), skin, [0, 1.25, 0], [0, 0, 0], 0.92);
+  b.add(SPH(10), skin, [-0.45, 1.22, 0], [0, 0, 0], [0.12, 0.18, 0.12]);
+  b.add(SPH(10), skin, [0.45, 1.22, 0], [0, 0, 0], [0.12, 0.18, 0.12]);
+  // face
+  b.add(SPH(12), C.black, [-0.15, 1.3, 0.4], [0, 0, 0], [0.12, 0.15, 0.08]);
+  b.add(SPH(12), C.black, [0.15, 1.3, 0.4], [0, 0, 0], [0.12, 0.15, 0.08]);
+  b.add(SPH(8), C.white, [-0.13, 1.34, 0.445], [0, 0, 0], 0.04);
+  b.add(SPH(8), C.white, [0.17, 1.34, 0.445], [0, 0, 0], 0.04);
+  b.add(SPH(10), '#ff8fa3', [-0.28, 1.17, 0.34], [0, 0.6, 0], [0.13, 0.07, 0.04]);
+  b.add(SPH(10), '#ff8fa3', [0.28, 1.17, 0.34], [0, -0.6, 0], [0.13, 0.07, 0.04]);
+  b.add(TOR(0.07, 0.02, PI, 8), '#7a2b2b', [0, 1.14, 0.43], [0, 0, PI]);
+  // hair
+  b.add(new THREE.SphereGeometry(0.49, 18, 10, 0, PI * 2, 0, PI * 0.42), hair, [0, 1.27, -0.03], [-0.3, 0, 0]);
+  const style = look % 4;
+  if (style === 0) {
+    b.add(CYL(0.4, 0.44, 0.22, 20), SHIRT[(look + 3) % 8], [0, 1.62, -0.02]);
+    b.add(RBOX(0.5, 0.05, 0.35, 0.02), SHIRT[(look + 3) % 8], [0, 1.53, 0.3]);
+  } else if (style === 1) {
+    b.add(CONE(0.12, 0.22, 4), C.pink, [-0.13, 1.68, 0], [0, 0, PI / 2]);
+    b.add(CONE(0.12, 0.22, 4), C.pink, [0.13, 1.68, 0], [0, 0, -PI / 2]);
+    b.add(SPH(8), '#ff3d7f', [0, 1.68, 0], [0, 0, 0], 0.1);
+  } else if (style === 2) {
+    b.add(TOR(0.1, 0.02, PI * 2, 12), C.black, [-0.15, 1.3, 0.44]);
+    b.add(TOR(0.1, 0.02, PI * 2, 12), C.black, [0.15, 1.3, 0.44]);
+    b.add(RBOX(0.1, 0.02, 0.02, 0.005), C.black, [0, 1.31, 0.45]);
+  } else {
+    b.add(SPH(12), hair, [0, 1.72, -0.12], [0, 0, 0], 0.3);
+  }
+  return b.build();
+}
+
+// ---------------------------------------------------------------------------
+// Scenery
+
+export function buildBoardGeometry(cols, rows) {
+  const b = new Builder();
+  b.add(RBOX(cols + 0.6, 0.34, rows + 0.6, 0.17), '#ff9fc4', [0, -0.05, 0]);
+  b.add(RBOX(cols + 0.2, 0.08, rows + 0.2, 0.04), '#ffe3ee', [0, 0.1, 0]);
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const odd = (x + y) % 2;
+      b.add(RBOX(0.92, 0.06, 0.92, 0.03), odd ? '#ffd6e8' : '#fff3f8',
+        [x - cols / 2 + 0.5, 0.15, y - rows / 2 + 0.5]);
+    }
+  }
+  return b.build();
+}
+
+export function buildStoolGeometry(color) {
+  const b = new Builder();
+  b.add(CYL(0.62, 0.66, 0.16, 26), color, [0, 0.08, 0]);
+  b.add(CYL(0.58, 0.58, 0.04, 26), '#ffffff', [0, 0.17, 0]);
+  return b.build();
+}
+
+export function buildTrashGeometry() {
+  const body = new Builder();
+  body.add(CYL(0.55, 0.45, 0.95, 24), '#59c76b', [0, 0.475, 0]);
+  for (let i = 0; i < 8; i++) {
+    const a = i / 8 * PI * 2;
+    body.add(RBOX(0.08, 0.7, 0.05, 0.02), '#46a957', [Math.cos(a) * 0.5, 0.48, Math.sin(a) * 0.5], [0, -a, 0.06]);
+  }
+  body.add(TOR(0.55, 0.05, PI * 2, 24), '#7fe08d', [0, 0.95, 0], [PI / 2, 0, 0]);
+  const lid = new Builder();
+  lid.add(CYL(0.6, 0.6, 0.1, 24), '#7fe08d', [0, 0.05, 0]);
+  lid.add(DOME(), '#59c76b', [0, 0.1, 0], [0, 0, 0], [1.1, 0.35, 1.1]);
+  lid.add(RBOX(0.3, 0.1, 0.12, 0.04), '#46a957', [0, 0.28, 0]);
+  return { body: body.build(), lid: lid.build() };
+}
