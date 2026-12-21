@@ -14,12 +14,12 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body {
   margin: 0; height: 100%; overflow: hidden;
-  background: radial-gradient(circle at 50% 45%, #5cc2ff, #2f8cf5 55%, #1a5fd6);
+  background: #ffe6d6;
   font-family: 'Fredoka', 'Trebuchet MS', system-ui, sans-serif;
   font-weight: 600; color: #2b2350;
   user-select: none; -webkit-user-select: none; touch-action: none;
 }
-#scene { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+#scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 button { font: inherit; cursor: pointer; }
 
 /* HUD ------------------------------------------------------------------- */

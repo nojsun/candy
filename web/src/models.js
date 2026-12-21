@@ -629,3 +629,143 @@ export function buildTrashGeometry() {
   lid.add(RBOX(0.3, 0.1, 0.12, 0.04), '#46a957', [0, 0.28, 0]);
   return { body: body.build(), lid: lid.build() };
 }
+
+// ---------------------------------------------------------------------------
+// Cafeteria decoration: one static merged mesh per layout.
+
+function plant(b, x, z, s = 1) {
+  b.push([x, 0, z], 0, s);
+  b.add(CYL(0.42, 0.32, 0.6, 18), '#ef7a4d', [0, 0.3, 0]);
+  b.add(CYL(0.46, 0.46, 0.1, 18), '#ff9b6e', [0, 0.6, 0]);
+  b.add(CYL(0.38, 0.38, 0.04, 18), C.soil, [0, 0.62, 0]);
+  const r = rng(Math.round(x * 100 + z * 7) + 5);
+  for (let i = 0; i < 7; i++) {
+    const a = i / 7 * PI * 2;
+    b.add(SPH(10), i % 2 ? C.green : C.greenD, [Math.cos(a) * 0.25, 0.95 + r() * 0.35, Math.sin(a) * 0.25], [0, a, 0.3], [0.32, 0.55, 0.32]);
+  }
+  b.add(SPH(12), C.leaf, [0, 1.35, 0], [0, 0, 0], 0.5);
+  b.pop();
+}
+
+function cafeTable(b, x, z, top = '#ffffff') {
+  b.push([x, 0, z]);
+  b.add(CYL(0.08, 0.1, 0.75, 10), '#9aa7c7', [0, 0.38, 0]);
+  b.add(CYL(0.35, 0.4, 0.05, 18), '#9aa7c7', [0, 0.03, 0]);
+  b.add(CYL(0.7, 0.7, 0.08, 26), top, [0, 0.78, 0]);
+  b.add(TOR(0.7, 0.03, PI * 2, 26), '#ff8fc7', [0, 0.78, 0], [PI / 2, 0, 0]);
+  // cup + cupcake
+  b.add(CYL(0.12, 0.1, 0.18, 12), C.white, [-0.2, 0.91, 0.1]);
+  b.add(CYL(0.1, 0.1, 0.02, 12), '#7a4524', [-0.2, 1.0, 0.1]);
+  b.add(TOR(0.06, 0.02, PI * 2, 8), C.white, [-0.08, 0.92, 0.1], [0, 0, PI / 2]);
+  b.add(CYL(0.13, 0.1, 0.13, 12), '#7fd6ff', [0.22, 0.89, -0.1]);
+  b.add(SPH(10), C.pinkL, [0.22, 1.0, -0.1], [0, 0, 0], [0.32, 0.22, 0.32]);
+  b.add(SPH(6), C.cherry, [0.22, 1.12, -0.1], [0, 0, 0], 0.08);
+  // two chairs
+  for (const sx of [-1, 1]) {
+    b.push([sx * 1.0, 0, 0], sx > 0 ? -PI / 2 : PI / 2);
+    b.add(CYL(0.32, 0.32, 0.1, 16), sx > 0 ? '#ffd166' : '#8fd3ff', [0, 0.48, 0]);
+    for (const [lx, lz] of [[-0.2, -0.2], [0.2, -0.2], [-0.2, 0.2], [0.2, 0.2]]) b.add(CYL(0.03, 0.03, 0.46, 6), '#9aa7c7', [lx, 0.23, lz]);
+    b.add(RBOX(0.6, 0.5, 0.08, 0.04), sx > 0 ? '#ffd166' : '#8fd3ff', [0, 0.85, -0.28]);
+    b.pop();
+  }
+  b.pop();
+}
+
+function counter(b, len, along = 'x') {
+  // Built along x, rotated by caller via push().
+  b.add(RBOX(len, 0.75, 0.9, 0.08), '#ffffff', [0, 0.375, 0]);
+  const n = Math.max(4, Math.round(len / 0.5));
+  for (let i = 0; i < n; i++) {
+    b.add(RBOX(len / n - 0.04, 0.6, 0.04, 0.02), i % 2 ? '#ffb3d1' : '#9fe3ff', [-len / 2 + (i + 0.5) * (len / n), 0.36, 0.45]);
+  }
+  b.add(RBOX(len + 0.2, 0.1, 1.05, 0.04), '#ff8fc7', [0, 0.8, 0]);
+  void along;
+}
+
+function register(b, x, z) {
+  b.push([x, 0.85, z]);
+  b.add(RBOX(0.6, 0.35, 0.5, 0.06), '#5ccf6a', [0, 0.18, 0]);
+  b.add(RBOX(0.45, 0.22, 0.08, 0.03), '#2b2350', [0, 0.45, -0.1], [-0.4, 0, 0]);
+  b.add(RBOX(0.36, 0.14, 0.02, 0.01), '#7fffd4', [0, 0.46, -0.06], [-0.4, 0, 0]);
+  for (let i = 0; i < 3; i++) b.add(RBOX(0.1, 0.04, 0.1, 0.02), C.white, [-0.15 + i * 0.15, 0.37, 0.12]);
+  b.pop();
+}
+
+function cakeDome(b, x, z) {
+  b.push([x, 0.85, z]);
+  b.add(CYL(0.42, 0.42, 0.05, 22), '#ffffff', [0, 0.03, 0]);
+  b.add(CYL(0.3, 0.3, 0.22, 22), C.pink, [0, 0.16, 0]);
+  b.add(CYL(0.31, 0.31, 0.05, 22), C.cream, [0, 0.29, 0]);
+  b.add(SPH(8), C.cherry, [0, 0.36, 0], [0, 0, 0], 0.12);
+  b.add(DOME(), '#d9f3ff', [0, 0.05, 0], [0, 0, 0], [0.8, 0.85, 0.8]);
+  b.pop();
+}
+
+function backWall(b, len, z) {
+  b.push([0, 0, z]);
+  b.add(RBOX(len, 3.2, 0.3, 0.06), '#fff4e0', [0, 1.6, 0]);
+  b.add(RBOX(len, 0.9, 0.34, 0.05), '#9fe3ff', [0, 0.45, 0.02]);
+  // striped awning
+  const n = Math.round(len / 0.6);
+  for (let i = 0; i < n; i++) {
+    b.add(RBOX(len / n, 0.12, 0.9, 0.04), i % 2 ? '#ffffff' : '#ff5c9d', [-len / 2 + (i + 0.5) * (len / n), 3.0, 0.45], [0.35, 0, 0]);
+    b.add(SPH(8), i % 2 ? '#ffffff' : '#ff5c9d', [-len / 2 + (i + 0.5) * (len / n), 2.83, 0.86], [0, 0, 0], [len / n, 0.25, 0.2]);
+  }
+  // menu board + windows
+  b.add(RBOX(2.2, 1.3, 0.1, 0.05), '#a0603a', [0, 1.75, 0.2]);
+  b.add(RBOX(2.0, 1.1, 0.06, 0.03), '#2e4b3c', [0, 1.75, 0.25]);
+  for (let i = 0; i < 4; i++) b.add(RBOX(1.1 - (i % 2) * 0.4, 0.07, 0.02, 0.01), '#f4f8ff', [-0.3 + (i % 2) * 0.2, 2.1 - i * 0.22, 0.29]);
+  b.add(SPH(8), C.pink, [0.65, 1.7, 0.3], [0, 0, 0], [0.3, 0.3, 0.05]);
+  for (const sx of [-1, 1]) {
+    const wx = sx * Math.min(len / 2 - 1.4, 3.6);
+    b.add(RBOX(1.5, 1.2, 0.1, 0.06), '#ffffff', [wx, 1.8, 0.18]);
+    b.add(RBOX(1.3, 1.0, 0.06, 0.04), '#bfe9ff', [wx, 1.8, 0.22]);
+    b.add(RBOX(0.06, 1.0, 0.08, 0.02), '#ffffff', [wx, 1.8, 0.25]);
+    b.add(RBOX(1.6, 0.12, 0.3, 0.04), '#ffffff', [wx, 1.15, 0.3]);
+    plant(b, wx, 0.35, 0.35); // flower box
+  }
+  b.pop();
+}
+
+export function buildDecorGeometry(portrait) {
+  const b = new Builder();
+  if (portrait) {
+    b.push([0, -0.2, -4.85]); counter(b, 8.0); b.pop();
+    register(b, 3.1, -4.85);
+    cakeDome(b, -3.1, -4.85);
+    b.push([0, -0.2, -7.4]); backWall(b, 13, 0); b.pop();
+    b.push([0, -0.2, 0]);
+    cafeTable(b, -2.0, 5.45, '#ffffff');
+    plant(b, 3.6, -3.3, 0.8);
+    plant(b, -3.7, 3.6, 0.7);
+    b.pop();
+  } else {
+    b.push([-4.15, -0.2, -0.4], PI / 2); counter(b, 9.0); b.pop();
+    register(b, -4.15, 3.6);
+    cakeDome(b, -4.15, -4.3);
+    b.push([0, -0.2, -5.9]); backWall(b, 18, 0); b.pop();
+    b.push([0, -0.2, 0]);
+    cafeTable(b, 5.4, 3.2, '#ffffff');
+    plant(b, 4.3, -3.6, 0.9);
+    plant(b, 6.6, 0.9, 0.7);
+    plant(b, 3.6, 4.4, 0.6);
+    b.pop();
+  }
+  return b.build();
+}
+
+export function floorTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const A = '#fdf1e3', B = '#f5d8ca';
+  for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) {
+    g.fillStyle = (x + y) % 2 ? B : A;
+    g.fillRect(x * 64, y * 64, 64, 64);
+  }
+  g.strokeStyle = 'rgba(160,110,90,.18)';
+  g.lineWidth = 2;
+  g.strokeRect(1, 1, 126, 126);
+  g.beginPath(); g.moveTo(64, 0); g.lineTo(64, 128); g.moveTo(0, 64); g.lineTo(128, 64); g.stroke();
+  return c;
+}

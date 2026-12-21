@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import {
   buildItemGeometries, buildCustomerGeometry, buildBoardGeometry,
-  buildStoolGeometry, buildTrashGeometry, CUSTOMER_LOOKS,
+  buildStoolGeometry, buildTrashGeometry, CUSTOMER_LOOKS, buildDecorGeometry, floorTexture,
 } from './models.js';
 import { ITEM_NAMES, CATEGORY_NAMES } from './items.js';
 import { t, getLang, setLang } from './i18n.js';
@@ -78,19 +78,13 @@ sun.shadow.bias = -0.0015;
 sun.shadow.radius = 4;
 scene.add(sun);
 
-// Ground: soft radial blue like the reference renders.
+// Cafeteria floor: tiled, warm.
 {
-  const c = document.createElement('canvas');
-  c.width = c.height = 256;
-  const g = c.getContext('2d');
-  const grd = g.createRadialGradient(128, 128, 10, 128, 128, 128);
-  grd.addColorStop(0, '#3fa9ff');
-  grd.addColorStop(0.5, '#1f7ff0');
-  grd.addColorStop(1, '#1257cf');
-  g.fillStyle = grd;
-  g.fillRect(0, 0, 256, 256);
-  const tex = new THREE.CanvasTexture(c);
+  const tex = new THREE.CanvasTexture(floorTexture());
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(30, 30);
+  tex.anisotropy = 4;
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshLambertMaterial({ map: tex }));
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.21;
@@ -107,6 +101,16 @@ board.castShadow = true;
 scene.add(board);
 
 const ITEM_GEOS = buildItemGeometries(KINDS);
+const decor = { portrait: null, landscape: null };
+function decorFor(p) {
+  const key = p ? 'portrait' : 'landscape';
+  if (!decor[key]) {
+    decor[key] = new THREE.Mesh(buildDecorGeometry(p), sceneryMat);
+    decor[key].castShadow = decor[key].receiveShadow = true;
+    scene.add(decor[key]);
+  }
+  for (const k in decor) if (decor[k]) decor[k].visible = k === key;
+}
 const CUST_GEOS = Array.from({ length: CUSTOMER_LOOKS }, (_, i) => buildCustomerGeometry(i));
 const STOOL_COLORS = ['#ff8fc7', '#ffd166', '#8fd3ff'];
 
@@ -247,8 +251,15 @@ for (let i = 0; i < MAXC; i++) {
 }
 
 let portrait = true;
+// The canvas box as laid out (mobile browser bars make innerHeight unreliable).
+const VIEW = { x: 0, y: 0, w: innerWidth, h: innerHeight };
+function measure() {
+  const r = canvas.getBoundingClientRect();
+  VIEW.x = r.left; VIEW.y = r.top; VIEW.w = Math.max(1, r.width); VIEW.h = Math.max(1, r.height);
+}
 function layout() {
-  const w = innerWidth, h = innerHeight;
+  measure();
+  const w = VIEW.w, h = VIEW.h;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   portrait = w / h < 1.15;
@@ -263,6 +274,8 @@ function layout() {
     pts.push([-6.6, 3.9, -3.1], [-6.4, 0, 3.4], [6.0, 0, -4.4], [6.0, 0, 4.4], [-3.4, 0, 4.4], [3.4, 0, -4.4]);
   }
   for (const c of cust) c.stool.position.set(c.home.x, -0.2, c.home.z);
+  decorFor(portrait);
+  renderer.shadowMap.needsUpdate = true;
   const hudTop = (portrait ? 74 : 66) / h * 2;
   const hudBottom = (portrait ? Math.min(150, h * 0.17) : 20) / h * 2;
   fitCamera(pts.map((p) => new THREE.Vector3(...p)), portrait ? 57 : 60, hudTop, hudBottom);
@@ -466,7 +479,7 @@ function updateCustomers(dt, now) {
 const _p = new THREE.Vector3();
 function toScreen(v) {
   _p.copy(v).project(camera);
-  return { x: (_p.x + 1) / 2 * innerWidth, y: (1 - _p.y) / 2 * innerHeight };
+  return { x: VIEW.x + (_p.x + 1) / 2 * VIEW.w, y: VIEW.y + (1 - _p.y) / 2 * VIEW.h };
 }
 
 function updateBubble(i, active) {
@@ -642,7 +655,7 @@ let drag = null;
 let lidOpen = 0;
 
 function worldAt(ev, out) {
-  ndc.set(ev.clientX / innerWidth * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1);
+  ndc.set((ev.clientX - VIEW.x) / VIEW.w * 2 - 1, -((ev.clientY - VIEW.y) / VIEW.h) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   return raycaster.ray.intersectPlane(plane, out);
 }
@@ -658,19 +671,20 @@ function customerAt(ev) {
     const r = cust[i].bubble.getBoundingClientRect();
     if (ev.clientX >= r.left - 12 && ev.clientX <= r.right + 12 && ev.clientY >= r.top - 12 && ev.clientY <= r.bottom + 12) return i;
     const head = toScreen(_v.set(cust[i].home.x, 1.1, cust[i].home.z));
-    const rad = Math.max(48, innerHeight * 0.07);
+    const rad = Math.max(48, VIEW.h * 0.07);
     if (Math.hypot(ev.clientX - head.x, ev.clientY - head.y) < rad) return i;
   }
   return -1;
 }
 function overTrash(ev) {
   const p = toScreen(_v.set(trash.position.x, 0.6, trash.position.z));
-  return Math.hypot(ev.clientX - p.x, ev.clientY - p.y) < Math.max(44, innerHeight * 0.06);
+  return Math.hypot(ev.clientX - p.x, ev.clientY - p.y) < Math.max(44, VIEW.h * 0.06);
 }
 
 const tmp = new THREE.Vector3();
 canvas.addEventListener('pointerdown', (ev) => {
   unlockAudio();
+  measure();
   if (mode !== 'play' && mode !== 'tutorial') return;
   if (drag) return;
   const p = worldAt(ev, tmp);
@@ -1067,6 +1081,9 @@ function adapt(now, dt) {
 renderThumbnails();
 layout();
 addEventListener('resize', layout);
+if (window.visualViewport) visualViewport.addEventListener('resize', layout);
+if (window.ResizeObserver) new ResizeObserver(() => layout()).observe(canvas);
+addEventListener('orientationchange', () => setTimeout(layout, 300));
 applyTexts();
 // A board in the background of the title screen.
 X.gm_init((Math.random() * 1e9) | 0, 0);
