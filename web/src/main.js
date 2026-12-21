@@ -247,6 +247,7 @@ for (let i = 0; i < MAXC; i++) {
   bubble.className = 'bubble hidden';
   bubble.innerHTML = '<div class="wants"></div><div class="bar"><div class="fill"></div></div>';
   $('bubbles').appendChild(bubble);
+  bubble.addEventListener('pointerdown', (e) => { e.stopPropagation(); unlockAudio(); openRecipe(i); });
   cust.push({ stool, holder, mesh: null, look: -1, anim: 'gone', t: 0, bubble, wantsKey: '', home: new THREE.Vector3() });
 }
 
@@ -267,7 +268,7 @@ function layout() {
   if (portrait) {
     [-2.1, 0, 2.1].forEach((x, i) => cust[i].home.set(x, 0, -5.9));
     trash.position.set(2.15, -0.2, 5.25);
-    pts.push([-3.4, 0, -4.4], [3.4, 0, -4.4], [-3.4, 0, 6.0], [3.4, 0, 6.0], [-3.1, 3.9, -5.9], [3.1, 3.9, -5.9]);
+    pts.push([-3.4, 0, -4.4], [3.4, 0, -4.4], [-3.4, 0, 6.0], [3.4, 0, 6.0], [-3.1, 5.0, -5.9], [3.1, 5.0, -5.9]);
   } else {
     [-2.7, 0, 2.7].forEach((z, i) => cust[i].home.set(-5.3, 0, z - 0.4));
     trash.position.set(5.0, -0.2, -0.3);
@@ -505,6 +506,15 @@ function updateBubble(i, active) {
       img.draggable = false;
       d.title = ITEM_NAMES[k][getLang()];
       d.appendChild(img);
+      const src = SOURCES[k][0];
+      if (src) {
+        const rec = document.createElement('div');
+        rec.className = 'rec';
+        rec.innerHTML = src[0] === src[1]
+          ? `<img src="${THUMBS[src[0]]}" alt=""><b>×2</b>`
+          : `<img src="${THUMBS[src[0]]}" alt=""><b>+</b><img src="${THUMBS[src[1]]}" alt="">`;
+        d.appendChild(rec);
+      }
       w.appendChild(d);
     }
   }
@@ -832,7 +842,13 @@ function updateMarks(now) {
         const w = S[o + 2 + j];
         if (w < 0 || S[o + 4 + j]) continue;
         ready.add(w);
-        if (found.has(w)) for (const [a, b] of SOURCES[w]) { parts.add(a); parts.add(b); }
+        // Ingredients of the dish, and what those are made of (2 levels).
+        for (const [a, b] of SOURCES[w]) {
+          for (const x of [a, b]) {
+            parts.add(x);
+            for (const [c, d] of SOURCES[x]) { parts.add(c); parts.add(d); }
+          }
+        }
       }
     }
     for (const it of items.values()) {
@@ -952,6 +968,47 @@ function buildBook() {
   el.appendChild(tip);
 }
 
+function recipeRows(k, out, seen, depth = 0) {
+  const src = SOURCES[k][0];
+  if (!src || seen.has(k) || depth > 4) return;
+  seen.add(k);
+  out.push([src[0], src[1], k]);
+  recipeRows(src[0], out, seen, depth + 1);
+  if (src[1] !== src[0]) recipeRows(src[1], out, seen, depth + 1);
+}
+let recipeReturnPaused = false;
+function openRecipe(slot) {
+  if (!S || S[ST_CUST + slot * 8] !== 1) return;
+  const lang = getLang();
+  const body = $('recipe-body');
+  body.innerHTML = '';
+  const icon = (k) => `<div class="bk-item"><img src="${THUMBS[k]}" alt="" draggable="false"><span>${ITEM_NAMES[k][lang]}</span></div>`;
+  for (let j = 0; j < 2; j++) {
+    const w = S[ST_CUST + slot * 8 + 2 + j];
+    if (w < 0) continue;
+    const h = document.createElement('h3');
+    h.textContent = ITEM_NAMES[w][lang];
+    body.appendChild(h);
+    const rows = [];
+    recipeRows(w, rows, new Set());
+    if (!rows.length) { const p = document.createElement('p'); p.className = 'help'; p.textContent = t('basic'); body.appendChild(p); }
+    // Show from the simplest step up to the dish.
+    for (const [a, b, r] of rows.reverse()) {
+      const row = document.createElement('div');
+      row.className = 'bk-row';
+      row.innerHTML = icon(a) + '<div class="bk-sym">+</div>' + icon(b) + '<div class="bk-sym">=</div>' + icon(r);
+      body.appendChild(row);
+    }
+  }
+  recipeReturnPaused = mode === 'play';
+  if (recipeReturnPaused) X.gm_set_paused(1);
+  $('recipe').classList.remove('hidden');
+}
+function closeRecipe() {
+  $('recipe').classList.add('hidden');
+  if (recipeReturnPaused && mode === 'play') X.gm_set_paused(0);
+}
+
 let bookReturn = 'menu';
 function openBook() {
   bookReturn = mode;
@@ -987,6 +1044,7 @@ on('m-lang', toggleLang);
 on('lang', toggleLang);
 on('book-btn', openBook);
 on('book-close', closeBook);
+on('recipe-close', closeRecipe);
 on('sound', () => { setMuted(!isMuted()); applyTexts(); });
 on('pause-btn', () => { if (mode === 'play') setMode('pause'); else if (mode === 'tutorial') setMode('menu'); });
 on('p-resume', () => setMode('play'));
@@ -1002,7 +1060,8 @@ document.addEventListener('visibilitychange', () => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (!$('book').classList.contains('hidden')) closeBook();
+    if (!$('recipe').classList.contains('hidden')) closeRecipe();
+    else if (!$('book').classList.contains('hidden')) closeBook();
     else if (mode === 'play') setMode('pause');
     else if (mode === 'pause') setMode('play');
   }
