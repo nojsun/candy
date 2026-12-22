@@ -12,7 +12,7 @@ import { sfx, unlockAudio, isMuted, setMuted } from './audio.js';
 
 const COLS = 6, ROWS = 8, MAXC = 3;
 const ST_ITEMS = 16, ST_CUST = ST_ITEMS + COLS * ROWS * 4;
-const EV = { SPAWN: 1, MERGE: 2, MOVE: 3, TRASH: 4, SERVE: 5, ARRIVE: 6, LEAVE: 7, HEART: 8, DAY: 9, OVER: 10, FULL: 11, FAIL: 12 };
+const EV = { SPAWN: 1, MERGE: 2, MOVE: 3, TRASH: 4, SERVE: 5, ARRIVE: 6, LEAVE: 7, HEART: 8, DAY: 9, OVER: 10, FULL: 11, FAIL: 12, WRONG: 13 };
 const $ = (id) => document.getElementById(id);
 
 // ---------------------------------------------------------------------------
@@ -480,6 +480,15 @@ function updateCustomers(dt, now) {
       h.position.copy(c.home).addScaledVector(side, k);
       h.scale.setScalar(Math.max(0.001, 1 - k));
       if (k >= 1) { c.anim = 'gone'; h.visible = false; }
+    } else if (c.anim === 'annoyed') {
+      // Stomp and shake for 0.8 s, then back to waiting.
+      const k = Math.min(1, c.t / 0.8);
+      h.position.copy(c.home);
+      h.position.y = Math.abs(Math.sin(k * Math.PI * 4)) * 0.12;
+      h.rotation.z = Math.sin(k * Math.PI * 10) * 0.16 * (1 - k);
+      const sq = 1 - Math.abs(Math.sin(k * Math.PI * 4)) * 0.08;
+      h.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
+      if (k >= 1) { c.anim = 'idle'; c.t = 0; h.rotation.z = 0; }
     } else if (c.anim === 'bounce') {
       const k = Math.min(1, c.t / 0.35);
       h.position.copy(c.home);
@@ -500,7 +509,7 @@ function toScreen(v) {
 function updateBubble(i, active) {
   const c = cust[i];
   const b = c.bubble;
-  const show = active && (c.anim === 'idle' || c.anim === 'bounce' || c.anim === 'in');
+  const show = active && (c.anim === 'idle' || c.anim === 'bounce' || c.anim === 'in' || c.anim === 'annoyed');
   b.classList.toggle('hidden', !show);
   if (!show) return;
   const o = ST_CUST + i * 8;
@@ -576,6 +585,30 @@ function toast(msg, ms = 1700) {
   el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+}
+
+const ANNOYED = ['💢', '😤', '😒', '😠', '🙄'];
+function annoyedFx(slot, lostMs) {
+  const head = custHeadWorld(slot, new THREE.Vector3());
+  head.y -= 0.6;
+  const n = 3;
+  for (let i = 0; i < n; i++) {
+    setTimeout(() => {
+      const p = toScreen(head);
+      const el = document.createElement('div');
+      el.className = 'emote';
+      el.textContent = ANNOYED[(Math.random() * ANNOYED.length) | 0];
+      el.style.left = (p.x + (i - 1) * 26) + 'px';
+      el.style.top = p.y + 'px';
+      $('bubbles').appendChild(el);
+      setTimeout(() => el.remove(), 1200);
+    }, i * 140);
+  }
+  if (lostMs > 0) floatText(head.clone().add(new THREE.Vector3(0.9, -0.3, 0)), `-${Math.round(lostMs / 1000)}s ⏳`, 'lose');
+  const b = cust[slot].bubble;
+  b.classList.remove('shake');
+  void b.offsetWidth;
+  b.classList.add('shake');
 }
 
 function floatText(worldPos, text, cls = '') {
@@ -661,11 +694,18 @@ function pump() {
         if (a === 1) toast(t('noRecipe'));
         else if (a === 2) toast(t('noSpace'));
         else if (a === 3) toast(t('notWanted'));
-        sfx.fail();
+        if (a !== 3) sfx.fail();
         break;
       case EV.MOVE:
         sfx.drop();
         break;
+      case EV.WRONG: {
+        const cc = cust[a];
+        if (cc.anim === 'idle' || cc.anim === 'bounce' || cc.anim === 'annoyed') { cc.anim = 'annoyed'; cc.t = 0; }
+        annoyedFx(a, b);
+        sfx.annoyed();
+        break;
+      }
     }
   }
   sync(newIds);

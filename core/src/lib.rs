@@ -13,6 +13,8 @@ pub const COLS: i32 = 6;
 pub const ROWS: i32 = 8;
 pub const CELLS: usize = (COLS * ROWS) as usize;
 pub const MAX_CUSTOMERS: usize = 3;
+/// Share of a customer's full patience lost when handed the wrong dish.
+pub const WRONG_PENALTY_PCT: i32 = 20;
 
 /// Category of an ingredient chain. `SPECIAL` holds the cross recipes.
 pub const CAT_CANDY: u8 = 0;
@@ -178,6 +180,7 @@ pub const EV_DAY: i32 = 9; // new day
 pub const EV_OVER: i32 = 10; // final coins
 pub const EV_FULL: i32 = 11; // board had no room for a spawn
 pub const EV_FAIL: i32 = 12; // reason code (FAIL_*), id, -
+pub const EV_WRONG: i32 = 13; // slot, patience lost (ms), item kind
 
 pub const FAIL_NO_RECIPE: i32 = 1;
 pub const FAIL_NO_SPACE: i32 = 2;
@@ -477,6 +480,10 @@ impl Game {
             return self.fail(FAIL_NOT_WANTED, id);
         }
         let Some(i) = (0..2).find(|&i| c.wants[i] == it.kind as i16 && !c.done[i]) else {
+            // Wrong dish: the customer gets annoyed and loses patience.
+            let lost = if self.tutorial { 0 } else { (c.patience_max * WRONG_PENALTY_PCT / 100).max(4000) };
+            self.customers[slot].patience = (c.patience - lost).max(1);
+            self.ev(EV_WRONG, slot as i32, lost, it.kind as i32);
             return self.fail(FAIL_NOT_WANTED, id);
         };
         self.remove(id);
@@ -940,6 +947,17 @@ mod tests {
         assert_eq!(g.serve(lolly, 0), 0);
         assert!(!g.customers[0].active);
         assert!(g.coins > 0);
+    }
+
+    #[test]
+    fn wrong_dish_costs_patience() {
+        let mut g = Game::new(5, false);
+        g.customers[0] = Customer { active: true, look: 0, wants: [4, -1], done: [false, true], patience: 60_000, patience_max: 60_000 };
+        let id = g.items[0].id;
+        assert!(g.serve(id, 0) < 0);
+        assert_eq!(g.customers[0].patience, 48_000);
+        assert!(g.item(id).is_some(), "the dish stays on the board");
+        assert!(g.events.chunks(4).any(|e| e[0] == EV_WRONG && e[1] == 0 && e[2] == 12_000));
     }
 
     #[test]

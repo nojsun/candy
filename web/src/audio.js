@@ -44,6 +44,7 @@ export const sfx = {
   trash: () => tone(260, 0.25, { type: 'sawtooth', vol: 0.06, slide: 0.4 }),
   fail: () => tone(180, 0.18, { type: 'square', vol: 0.06, slide: 0.8 }),
   angry: () => { tone(300, 0.2, { type: 'sawtooth', vol: 0.07, slide: 0.6 }); tone(220, 0.3, { type: 'sawtooth', vol: 0.06, slide: 0.6, delay: 0.15 }); },
+  annoyed: () => { tone(220, 0.12, { type: 'square', vol: 0.07, slide: 0.85 }); tone(180, 0.18, { type: 'square', vol: 0.07, slide: 0.8, delay: 0.12 }); },
   arrive: () => tone(740, 0.12, { type: 'sine', vol: 0.08, slide: 1.2 }),
   day: () => { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.2, { type: 'triangle', vol: 0.12, delay: i * 0.1 })); },
 };
