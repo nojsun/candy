@@ -8,7 +8,7 @@ import {
 } from './models.js';
 import { ITEM_NAMES, CATEGORY_NAMES } from './items.js';
 import { t, getLang, setLang } from './i18n.js';
-import { sfx, unlockAudio, isMuted, setMuted } from './audio.js';
+import { sfx, unlockAudio, isMuted, setMuted, playMad, voicesEnabled, setVoices } from './audio.js';
 
 const COLS = 6, ROWS = 8, MAXC = 3;
 const ST_ITEMS = 16, ST_CUST = ST_ITEMS + COLS * ROWS * 4;
@@ -677,7 +677,7 @@ function pump() {
         cc.wantsKey = '';
         const pos = custHeadWorld(a, new THREE.Vector3());
         if (b) { floatText(pos, `+${c} 🪙`, 'coin'); sfx.coins(); burst(pos.clone().setY(1.5), 20); }
-        else { floatText(pos, '😠', 'angry'); sfx.angry(); toast(t('lostHeart')); }
+        else { floatText(pos, '😠', 'angry'); sfx.angry(); playMad(); toast(t('lostHeart')); }
         break;
       }
       case EV.DAY:
@@ -704,6 +704,7 @@ function pump() {
         if (cc.anim === 'idle' || cc.anim === 'bounce' || cc.anim === 'annoyed') { cc.anim = 'annoyed'; cc.t = 0; }
         annoyedFx(a, b);
         sfx.annoyed();
+        playMad();
         break;
       }
     }
@@ -1090,6 +1091,9 @@ function applyTexts() {
   $('sound').textContent = isMuted() ? '🔇' : '🔊';
   $('p-sound').textContent = (isMuted() ? '🔇 ' : '🔊 ') + t('sound');
   $('p-lang').textContent = getLang() === 'es' ? 'English' : 'Español';
+  const vt = (voicesEnabled() ? '🗣️ ' : '🤐 ') + t(voicesEnabled() ? 'voicesOn' : 'voicesOff');
+  $('p-voices').textContent = vt;
+  $('m-voices').textContent = vt;
   for (const c of cust) c.wantsKey = '';
   Object.keys(hudCache).forEach((k) => delete hudCache[k]);
   if (tut.active) { tut.step = 0; updateTutorial(); }
@@ -1113,6 +1117,9 @@ on('pause-btn', () => { if (mode === 'play') setMode('pause'); else if (mode ===
 on('p-resume', () => setMode('play'));
 on('p-sound', () => { setMuted(!isMuted()); applyTexts(); });
 on('p-lang', toggleLang);
+const toggleVoices = () => { setVoices(!voicesEnabled()); unlockAudio(); applyTexts(); };
+on('p-voices', toggleVoices);
+on('m-voices', toggleVoices);
 on('p-restart', newGame);
 on('p-menu', () => setMode('menu'));
 on('o-again', newGame);

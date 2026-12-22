@@ -14,6 +14,7 @@ fi
 (cd web && { [ -d node_modules ] || npm ci; } && npx esbuild src/main.js --bundle --minify --format=esm \
   --target=es2022 --outfile=../dist/main.js --legal-comments=none)
 cp web/index.html web/style.css dist/
+cp -r web/voices dist/
 for w in 400 600; do cp web/node_modules/@fontsource/fredoka/files/fredoka-latin-$w-normal.woff2 dist/fonts/; done
 cp web/node_modules/@fontsource/fredoka/LICENSE dist/fonts/OFL.txt 2>/dev/null || true
 # Cache-bust: browsers (and GitHub Pages' 10 min cache) must fetch new builds.

@@ -6,12 +6,46 @@ let muted = localStorage.getItem('gm_mute') === '1';
 export function isMuted() { return muted; }
 export function setMuted(m) { muted = m; localStorage.setItem('gm_mute', m ? '1' : '0'); }
 
+// Recorded customer voices (web/voices/mad*.mp3), played when they get mad.
+let voicesOn = localStorage.getItem('gm_voices') !== '0';
+export function voicesEnabled() { return voicesOn; }
+export function setVoices(on) { voicesOn = on; localStorage.setItem('gm_voices', on ? '1' : '0'); if (!on && voiceSrc) { try { voiceSrc.stop(); } catch { /* already stopped */ } } }
+const VOICE_COUNT = 9;
+let voiceBufs = null, lastVoice = -1, voiceSrc = null;
+function loadVoices() {
+  if (voiceBufs || !ctx) return;
+  voiceBufs = [];
+  for (let i = 0; i < VOICE_COUNT; i++) {
+    fetch(`voices/mad${i + 1}.mp3`).then((r) => r.arrayBuffer())
+      .then((b) => new Promise((ok, bad) => ctx.decodeAudioData(b, ok, bad)))
+      .then((buf) => { voiceBufs[i] = buf; }).catch(() => {});
+  }
+}
+export function playMad() {
+  if (!ctx || muted || !voicesOn) return;
+  loadVoices();
+  const ready = [];
+  for (let i = 0; i < VOICE_COUNT; i++) if (voiceBufs[i] && i !== lastVoice) ready.push(i);
+  if (!ready.length) return;
+  const i = ready[(Math.random() * ready.length) | 0];
+  lastVoice = i;
+  if (voiceSrc) { try { voiceSrc.stop(); } catch { /* already stopped */ } }
+  const src = ctx.createBufferSource();
+  const g = ctx.createGain();
+  g.gain.value = 0.9;
+  src.buffer = voiceBufs[i];
+  src.connect(g).connect(ctx.destination);
+  src.start();
+  voiceSrc = src;
+}
+
 export function unlockAudio() {
   if (!ctx) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (AC) ctx = new AC();
   }
   if (ctx && ctx.state === 'suspended') ctx.resume();
+  if (voicesOn) loadVoices();
 }
 
 function tone(freq, dur, { type = 'sine', vol = 0.18, slide = 0, delay = 0 } = {}) {
