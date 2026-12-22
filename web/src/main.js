@@ -660,7 +660,8 @@ function setText(id, s) {
 function updateHud() {
   if (!S) return;
   setText('coins', String(S[0]));
-  setText('hearts', S[11] ? '♾️' : '❤️'.repeat(Math.max(0, S[1])) + '🤍'.repeat(Math.max(0, S[13] - S[1])));
+  setText('hearts', S[11] ? '♾️' : S[13] > 5 ? `❤️ ${Math.max(0, S[1])}/${S[13]}`
+    : '❤️'.repeat(Math.max(0, S[1])) + '🤍'.repeat(Math.max(0, S[13] - S[1])));
   setText('day', `${t('day')} ${S[2]}`);
   setText('goal', S[10] ? '' : `${t('served')} ${S[3]}/${S[4]}`);
   $('spawnfill').style.width = (S[10] ? 0 : S[6] / 10).toFixed(1) + '%';
@@ -1074,7 +1075,9 @@ function buildShop() {
     const ic = document.createElement('div'); ic.className = 'ic'; ic.textContent = UP_ICONS[u];
     const mid = document.createElement('div');
     const h = document.createElement('h4'); h.textContent = t('up' + u);
-    const d = document.createElement('p'); d.textContent = t('up' + u + 'd');
+    const d = document.createElement('p');
+    // Seats alternate: even levels add a seat, odd ones bring customers sooner.
+    d.textContent = u === 0 ? t(cost < 0 ? 'up0m' : lvl % 2 === 1 ? 'up0d' : 'up0q') : t('up' + u + 'd');
     const dots = document.createElement('div'); dots.className = 'dots';
     dots.textContent = '●'.repeat(lvl) + '○'.repeat(max - lvl);
     mid.append(h, d, dots);

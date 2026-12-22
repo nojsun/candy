@@ -15,21 +15,22 @@ pub const CELLS: usize = (COLS * ROWS) as usize;
 pub const MAX_CUSTOMERS: usize = 5;
 
 // --- Upgrades bought in the shop between days ---------------------------------
-pub const UP_SEATS: usize = 0; // +1 customer at once (3 -> 5)
-pub const UP_PATIENCE: usize = 1; // +12% patience per level
-pub const UP_SPEED: usize = 2; // ingredients arrive 12% faster per level
-pub const UP_TIPS: usize = 3; // +15% coins per level
+/// Levels 2 and 4 add a seat (3 -> 5); levels 1, 3 and 5 bring customers sooner.
+pub const UP_SEATS: usize = 0;
+pub const UP_PATIENCE: usize = 1; // +8% patience per level
+pub const UP_SPEED: usize = 2; // ingredients arrive 8% faster per level
+pub const UP_TIPS: usize = 3; // +10% coins per level
 pub const UP_HEARTS: usize = 4; // +1 max heart per level
-pub const UP_FRESH: usize = 5; // +8% chance a spawn comes one tier up
+pub const UP_FRESH: usize = 5; // +6% chance a spawn comes one tier up
 pub const UP_COUNT: usize = 6;
 /// Price of each level; the row length is the max level.
 pub const UP_COSTS: [&[i32]; UP_COUNT] = [
-    &[250, 600],
-    &[80, 180, 320],
-    &[80, 180, 320],
-    &[100, 220, 380],
-    &[200, 450],
-    &[90, 200, 340],
+    &[150, 300, 500, 800, 1200],
+    &[60, 130, 240, 400, 650],
+    &[60, 130, 240, 400, 650],
+    &[80, 170, 300, 480, 750],
+    &[120, 250, 420, 650, 950],
+    &[70, 150, 270, 430, 680],
 ];
 /// Store: the first ingredient bought each day costs this, then it doubles.
 pub const STORE_BASE: i32 = 4;
@@ -405,7 +406,7 @@ impl Game {
     }
     fn spawn_interval(&self) -> i32 {
         let base = (2200 - (self.day - 1) * 120).max(1100);
-        base * (100 - 12 * self.ups[UP_SPEED] as i32) / 100
+        base * (100 - 8 * self.ups[UP_SPEED] as i32) / 100
     }
     pub fn max_customers(&self) -> usize {
         let base = if self.tutorial {
@@ -415,7 +416,14 @@ impl Game {
         } else {
             3
         };
-        (base + self.ups[UP_SEATS] as usize).min(MAX_CUSTOMERS)
+        let l = self.ups[UP_SEATS];
+        (base + (l >= 2) as usize + (l >= 4) as usize).min(MAX_CUSTOMERS)
+    }
+    /// Wait before the next customer sits down, shortened by seat levels 1, 3, 5.
+    fn arrival_gap(&mut self, base: i32) -> i32 {
+        let l = self.ups[UP_SEATS];
+        let quick = (l >= 1) as i32 + (l >= 3) as i32 + (l >= 5) as i32;
+        (base + self.range(3000) as i32) * (100 - 15 * quick) / 100
     }
     pub fn max_hearts(&self) -> i32 {
         3 + self.ups[UP_HEARTS] as i32
@@ -657,11 +665,11 @@ impl Game {
             // Tip up to +50% for a quick service.
             let tip = pay * c.patience.max(0) / c.patience_max.max(1) / 2;
             pay += tip;
-            pay = pay * (100 + 15 * self.ups[UP_TIPS] as i32) / 100;
+            pay = pay * (100 + 10 * self.ups[UP_TIPS] as i32) / 100;
             self.coins += pay;
             self.earned += pay;
             self.customers[slot].active = false;
-            self.arrive_timer[slot] = 2500 + self.range(3000) as i32;
+            self.arrive_timer[slot] = self.arrival_gap(2500);
             self.ev(EV_LEAVE, slot as i32, 1, pay);
             if !self.tutorial {
                 self.served_today += 1;
@@ -700,7 +708,7 @@ impl Game {
                 self.customers[slot].patience -= dt;
                 if self.customers[slot].patience <= 0 {
                     self.customers[slot].active = false;
-                    self.arrive_timer[slot] = 3000 + self.range(3000) as i32;
+                    self.arrive_timer[slot] = self.arrival_gap(3000);
                     self.ev(EV_LEAVE, slot as i32, 0, 0);
                     if self.sandbox {
                         continue; // no hearts to lose in sandbox
@@ -796,7 +804,7 @@ impl Game {
         }
         let scale = (100 - (self.day - 1) * 5).max(60);
         patience = patience * scale / 100;
-        patience = patience * (100 + 12 * self.ups[UP_PATIENCE] as i32) / 100;
+        patience = patience * (100 + 8 * self.ups[UP_PATIENCE] as i32) / 100;
         let look = self.range(8) as u8;
         self.customers[slot] = Customer {
             active: true,
@@ -870,7 +878,7 @@ impl Game {
         } else {
             CHAINS[self.range(self.open_chains() as u32) as usize]
         };
-        let tier = if self.chance(22 + 8 * self.ups[UP_FRESH] as u32) { 2 } else { 1 };
+        let tier = if self.chance(22 + 6 * self.ups[UP_FRESH] as u32) { 2 } else { 1 };
         let mut kind = chain_kind(cat, tier);
         let mut spots = self.free_spots(kind);
         if spots.is_empty() && tier == 2 {
@@ -1230,11 +1238,15 @@ mod fuzz {
         assert_eq!(g.max_customers(), 3);
         assert_eq!(g.buy(UP_SEATS), -1, "no coins yet");
         g.coins = 10_000;
-        assert_eq!(g.buy(UP_SEATS), 0);
-        assert_eq!(g.buy(UP_SEATS), 0);
+        let mut seats = vec![];
+        for _ in 0..5 {
+            assert_eq!(g.buy(UP_SEATS), 0);
+            seats.push(g.max_customers());
+        }
+        assert_eq!(seats, [3, 4, 4, 5, 5]);
         assert_eq!(g.buy(UP_SEATS), -2, "maxed");
-        assert_eq!(g.max_customers(), 5);
-        assert_eq!(g.coins, 10_000 - 850);
+        assert_eq!(g.coins, 10_000 - 2950);
+        for u in 0..UP_COUNT { assert_eq!(UP_COSTS[u].len(), 5, "every upgrade has 5 levels"); }
         g.buy(UP_HEARTS);
         assert_eq!((g.hearts, g.max_hearts()), (4, 4));
         // The shop stops time.
@@ -1261,7 +1273,7 @@ mod fuzz {
         assert_eq!(s.open_chains(), CHAINS.len());
         for _ in 0..3000 { s.tick(200); }
         assert!(!s.game_over, "sandbox never ends");
-        assert_eq!(s.hearts, 5);
+        assert_eq!(s.hearts, 8);
     }
 
     /// Random player: merges, moves, serves, trashes. Must never panic and
