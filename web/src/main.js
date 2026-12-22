@@ -10,7 +10,7 @@ import { ITEM_NAMES, CATEGORY_NAMES } from './items.js';
 import { t, getLang, setLang } from './i18n.js';
 import { sfx, unlockAudio, isMuted, setMuted, playMad, voicesEnabled, setVoices } from './audio.js';
 
-const COLS = 6, ROWS = 8, MAXC = 3;
+const COLS = 6, ROWS = 8, MAXC = 5;
 const ST_ITEMS = 16, ST_CUST = ST_ITEMS + COLS * ROWS * 4;
 const EV = { SPAWN: 1, MERGE: 2, MOVE: 3, TRASH: 4, SERVE: 5, ARRIVE: 6, LEAVE: 7, HEART: 8, DAY: 9, OVER: 10, FULL: 11, FAIL: 12, WRONG: 13 };
 const $ = (id) => document.getElementById(id);
@@ -44,6 +44,8 @@ let S = null; // copy of the state buffer
 function readState() {
   const p = X.gm_state_ptr();
   S = new Int32Array(X.memory.buffer, p, X.gm_state_len()).slice();
+  const seats = Math.max(3, S[8]);
+  if (seats !== SEATS) { SEATS = seats; layout(); }
   return S;
 }
 function readEvents() {
@@ -112,7 +114,7 @@ function decorFor(p) {
   for (const k in decor) if (decor[k]) decor[k].visible = k === key;
 }
 const CUST_GEOS = Array.from({ length: CUSTOMER_LOOKS }, (_, i) => buildCustomerGeometry(i));
-const STOOL_COLORS = ['#ff8fc7', '#ffd166', '#8fd3ff'];
+const STOOL_COLORS = ['#ff8fc7', '#ffd166', '#8fd3ff', '#9be58b', '#c9a7ff'];
 
 const trashGeo = buildTrashGeometry();
 const trash = new THREE.Group();
@@ -253,6 +255,14 @@ for (let i = 0; i < MAXC; i++) {
 
 let portrait = true;
 let HUD_BOTTOM = 60;
+let SEATS = 3; // seats in use (3, or up to 5 with upgrades)
+// With 4-5 seats on a phone the order bubbles sit in two staggered rows.
+const twoRows = () => portrait && SEATS > 3;
+function seatSpots(n) {
+  if (n <= 3) return [-1, 0, 1].map((k) => k * 2.1);
+  if (n === 4) return [-2.4, -0.8, 0.8, 2.4];
+  return [-2.6, -1.3, 0, 1.3, 2.6];
+}
 // The canvas box as laid out (mobile browser bars make innerHeight unreliable).
 const VIEW = { x: 0, y: 0, w: innerWidth, h: innerHeight };
 function measure() {
@@ -267,15 +277,19 @@ function layout() {
   portrait = w / h < 1.15;
   const pts = [];
   if (portrait) {
-    [-2.1, 0, 2.1].forEach((x, i) => cust[i].home.set(x, 0, -5.9));
+    seatSpots(SEATS).forEach((x, i) => cust[i].home.set(x, 0, -5.9));
     trash.position.set(2.15, -0.2, 5.25);
     pts.push([-3.4, 0, -4.4], [3.4, 0, -4.4], [-3.4, 0, 6.0], [3.4, 0, 6.0], [-3.1, 2.45, -5.9], [3.1, 2.45, -5.9]);
   } else {
-    [-2.7, 0, 2.7].forEach((z, i) => cust[i].home.set(-5.3, 0, z - 0.4));
+    seatSpots(SEATS).forEach((z, i) => cust[i].home.set(-5.3, 0, z * (SEATS > 3 ? 1.4 : 1.29) - 0.4));
     trash.position.set(5.0, -0.2, -0.3);
     pts.push([-6.6, 3.9, -3.1], [-6.4, 0, 3.4], [6.0, 0, -4.4], [6.0, 0, 4.4], [-3.4, 0, 4.4], [3.4, 0, -4.4]);
+    if (SEATS > 3) pts.push([-8.4, 3.2, 0]); // room for the second bubble column
   }
-  for (const c of cust) c.stool.position.set(c.home.x, -0.2, c.home.z);
+  cust.forEach((c, i) => {
+    c.stool.visible = i < SEATS;
+    c.stool.position.set(c.home.x, -0.2, c.home.z);
+  });
   decorFor(portrait);
   renderer.shadowMap.needsUpdate = true;
   // Size order bubbles so three of them fit side by side, then keep room
@@ -286,7 +300,7 @@ function layout() {
   const fit = () => {
     document.documentElement.style.setProperty('--cell', cell + 'px');
     HUD_BOTTOM = $('hud').getBoundingClientRect().bottom;
-    const bubbleH = Math.round(cell * 1.4 + 30);
+    const bubbleH = Math.round(cell * 1.4 + 30) * (twoRows() ? 2 : 1) + (twoRows() ? 6 : 0);
     const tutEl = $('tut');
     const tutH = tutEl.classList.contains('hidden') ? 0 : tutEl.offsetHeight + 12;
     document.documentElement.style.setProperty('--tutH', tutH + 'px');
@@ -299,8 +313,14 @@ function layout() {
     // Customers stand closer on screen than w / 3 when the board doesn't
     // fill the width: size a two-dish bubble to the real gap between them.
     camera.updateMatrixWorld();
-    const gap = toScreen(_v.copy(cust[1].home)).x - toScreen(_v.copy(cust[0].home)).x;
+    const far = twoRows() ? 2 : 1; // neighbours in the same bubble row
+    const gap = toScreen(_v.copy(cust[far].home)).x - toScreen(_v.copy(cust[0].home)).x;
     const fitCell = Math.max(26, Math.floor((gap - 22) / 2));
+    if (fitCell < cell) { cell = fitCell; fit(); }
+  } else if (SEATS > 3) {
+    camera.updateMatrixWorld();
+    const gapY = toScreen(_v.copy(cust[2].home).setY(1.35)).y - toScreen(_v.copy(cust[0].home).setY(1.35)).y;
+    const fitCell = Math.max(30, Math.floor((gapY - 36) / 1.4));
     if (fitCell < cell) { cell = fitCell; fit(); }
   }
 }
@@ -507,30 +527,66 @@ function updateCustomers(dt, now) {
     h.visible = c.anim !== 'gone';
     updateBubble(i, active);
   }
-  if (portrait) placeBubbles();
+  placeBubbles();
 }
 
-// Keep the order bubbles side by side: never on top of each other, never
-// past the screen edges, shrunk a little if three wide ones can't fit.
+// Keep the order bubbles apart: never on top of each other, never past
+// the screen edges, shrunk a little if they can't all fit. Phones lay them
+// out in a row (two staggered rows with 4-5 seats), PCs in a column.
 function placeBubbles() {
-  const list = cust.filter((c) => c.bShow).sort((a, b) => a.bx - b.bx);
-  if (!list.length) return;
-  const gap = 4, left = VIEW.x + 2, right = VIEW.x + VIEW.w - 2;
-  const total = list.reduce((t, c) => t + c.bw, 0) + gap * (list.length - 1);
-  const k = Math.min(1, (right - left) / total);
-  for (const c of list) c.half = c.bw * k / 2;
-  let edge = left;
-  for (const c of list) { c.bx = Math.max(c.bx, edge + c.half); edge = c.bx + c.half + gap; }
-  edge = right;
-  for (let i = list.length - 1; i >= 0; i--) {
-    const c = list[i];
-    c.bx = Math.min(c.bx, edge - c.half); edge = c.bx - c.half - gap;
+  const shown = cust.filter((c) => c.bShow);
+  if (!shown.length) return;
+  const gap = 4;
+  if (!portrait) {
+    // With 4-5 seats, odd seats' bubbles go in a second column further left.
+    const cols = SEATS > 3 ? [shown.filter((c) => c.slot % 2 === 0), shown.filter((c) => c.slot % 2 === 1)] : [shown];
+    const top = HUD_BOTTOM + 4, bottom = VIEW.y + VIEW.h - 4;
+    let k = 1;
+    for (const col of cols) {
+      if (!col.length) continue;
+      const total = col.reduce((t, c) => t + c.bh, 0) + gap * (col.length - 1);
+      k = Math.min(k, (bottom - top) / total);
+    }
+    const colW = Math.max(...shown.map((c) => c.bw)) * k + 8;
+    cols.forEach((col, ci) => {
+      col.sort((a, b) => a.by - b.by);
+      let edge = top;
+      for (const c of col) { const hh = c.bh * k / 2; c.by = Math.max(c.by, edge + hh); edge = c.by + hh + gap; }
+      edge = bottom;
+      for (let i = col.length - 1; i >= 0; i--) { const c = col[i], hh = c.bh * k / 2; c.by = Math.min(c.by, edge - hh); edge = c.by - hh - gap; }
+      for (const c of col) {
+        c.bubble.style.transformOrigin = '100% 50%';
+        c.bubble.style.transform = `translate(${c.bx - ci * colW}px, ${c.by}px) translate(-100%, -50%) scale(${k})`;
+        c.bubble.classList.toggle('upper', ci === 1);
+      }
+    });
+    return;
   }
-  for (const c of list) {
-    const y = Math.max(c.by, HUD_BOTTOM + 4 + c.bh * k);
-    c.bubble.style.transform = `translate(${c.bx}px, ${y}px) translate(-50%, -100%) scale(${k})`;
-    c.bubble.style.transformOrigin = '50% 100%';
+  const rows = twoRows() ? [shown.filter((c) => c.slot % 2 === 0), shown.filter((c) => c.slot % 2 === 1)] : [shown];
+  const left = VIEW.x + 2, right = VIEW.x + VIEW.w - 2;
+  let k = 1;
+  for (const row of rows) {
+    if (!row.length) continue;
+    const total = row.reduce((t, c) => t + c.bw, 0) + gap * (row.length - 1);
+    k = Math.min(k, (right - left) / total);
   }
+  const rowH = Math.max(...shown.map((c) => c.bh)) * k;
+  const baseY = Math.max(...shown.map((c) => c.by), HUD_BOTTOM + 4 + rowH * rows.length + 6 * (rows.length - 1));
+  rows.forEach((row, r) => {
+    row.sort((a, b) => a.bx - b.bx);
+    for (const c of row) c.half = c.bw * k / 2;
+    let edge = left;
+    for (const c of row) { c.bx = Math.max(c.bx, edge + c.half); edge = c.bx + c.half + gap; }
+    edge = right;
+    for (let i = row.length - 1; i >= 0; i--) { const c = row[i]; c.bx = Math.min(c.bx, edge - c.half); edge = c.bx - c.half - gap; }
+    const y = rows.length > 1 ? baseY - r * (rowH + 6) : Math.max(HUD_BOTTOM + 4 + rowH, 0);
+    for (const c of row) {
+      const yy = rows.length > 1 ? y : Math.max(c.by, y);
+      c.bubble.style.transformOrigin = '50% 100%';
+      c.bubble.style.transform = `translate(${c.bx}px, ${yy}px) translate(-50%, -100%) scale(${k})`;
+      c.bubble.classList.toggle('upper', rows.length > 1 && r === 1);
+    }
+  });
 }
 
 const _p = new THREE.Vector3();
@@ -583,13 +639,13 @@ function updateBubble(i, active) {
   b.classList.toggle('side', !portrait);
   if (portrait) {
     const p = toScreen(custHeadWorld(i, _v));
-    c.bx = p.x; c.by = p.y;
+    c.bx = p.x; c.by = p.y; c.slot = i;
     c.bw = b.offsetWidth || 0; c.bh = b.offsetHeight || 0;
   } else {
     const h = cust[i].holder.position;
     const p = toScreen(_v.set(h.x - 0.75, 1.35 + h.y, h.z));
-    b.style.transform = `translate(${p.x}px, ${p.y}px) translate(-100%, -50%)`;
-    b.style.transformOrigin = '';
+    c.bx = p.x; c.by = p.y; c.slot = i;
+    c.bw = b.offsetWidth || 0; c.bh = b.offsetHeight || 0;
   }
 }
 
@@ -604,7 +660,7 @@ function setText(id, s) {
 function updateHud() {
   if (!S) return;
   setText('coins', String(S[0]));
-  setText('hearts', '❤️'.repeat(Math.max(0, S[1])) + '🤍'.repeat(Math.max(0, 3 - S[1])));
+  setText('hearts', S[11] ? '♾️' : '❤️'.repeat(Math.max(0, S[1])) + '🤍'.repeat(Math.max(0, S[13] - S[1])));
   setText('day', `${t('day')} ${S[2]}`);
   setText('goal', S[10] ? '' : `${t('served')} ${S[3]}/${S[4]}`);
   $('spawnfill').style.width = (S[10] ? 0 : S[6] / 10).toFixed(1) + '%';
@@ -709,12 +765,13 @@ function pump() {
         cc.wantsKey = '';
         const pos = custHeadWorld(a, new THREE.Vector3());
         if (b) { floatText(pos, `+${c} 🪙`, 'coin'); sfx.coins(); burst(pos.clone().setY(1.5), 20); }
-        else { floatText(pos, '😠', 'angry'); sfx.angry(); playMad(); toast(t('lostHeart')); }
+        else { floatText(pos, '😠', 'angry'); sfx.angry(); playMad(); if (gameMode !== 2) toast(t('lostHeart')); }
         break;
       }
       case EV.DAY:
-        toast(t('newDay', { d: a }), 2400);
         sfx.day();
+        if (gameMode === 2) toast(t('newDay', { d: a }), 2400);
+        else after.push(() => openShop(a));
         break;
       case EV.OVER:
         after.push(() => gameOver(a, b));
@@ -986,13 +1043,57 @@ function setMode(m) {
   $('menu').classList.toggle('hidden', m !== 'menu');
   $('pause').classList.toggle('hidden', m !== 'pause');
   $('over').classList.toggle('hidden', m !== 'over');
+  $('shop').classList.toggle('hidden', m !== 'shop');
   $('tut').classList.toggle('hidden', m !== 'tutorial');
   if (m !== 'tutorial') tut.active = false;
   layout();
 }
 
-function newGame() {
-  X.gm_init((Math.random() * 1e9) | 0, 0);
+// ---------------------------------------------------------------------------
+// End-of-day shop: spend coins on upgrades
+
+const UP_ICONS = ['🪑', '🪴', '🚚', '💰', '❤️', '🥕'];
+let shopDay = 2;
+function openShop(day) {
+  shopDay = day;
+  setMode('shop');
+  buildShop();
+}
+function buildShop() {
+  readState();
+  $('shop-title').textContent = t('shopTitle', { d: shopDay - 1 });
+  $('shop-coins').textContent = String(S[0]);
+  $('shop-go').textContent = t('shopGo', { d: shopDay });
+  const list = $('shop-list');
+  list.innerHTML = '';
+  for (let u = 0; u < X.gm_up_count(); u++) {
+    const lvl = X.gm_up_level(u), max = X.gm_up_max(u), cost = X.gm_up_cost(u);
+    const row = document.createElement('div');
+    row.className = 'up' + (cost < 0 ? ' maxed' : '');
+    const ic = document.createElement('div'); ic.className = 'ic'; ic.textContent = UP_ICONS[u];
+    const mid = document.createElement('div');
+    const h = document.createElement('h4'); h.textContent = t('up' + u);
+    const d = document.createElement('p'); d.textContent = t('up' + u + 'd');
+    const dots = document.createElement('div'); dots.className = 'dots';
+    dots.textContent = '●'.repeat(lvl) + '○'.repeat(max - lvl);
+    mid.append(h, d, dots);
+    const b = document.createElement('button');
+    b.textContent = cost < 0 ? t('maxed') : `🪙 ${cost}`;
+    b.disabled = cost < 0 || cost > S[0];
+    b.addEventListener('click', () => {
+      unlockAudio();
+      if (X.gm_buy(u) === 0) { sfx.coins(); toast(t('bought'), 1000); buildShop(); updateHud(); }
+      else sfx.fail();
+    });
+    row.append(ic, mid, b);
+    list.appendChild(row);
+  }
+}
+
+let gameMode = 0; // 0 normal, 2 sandbox
+function newGame(m = gameMode) {
+  gameMode = m === 2 ? 2 : 0;
+  X.gm_init((Math.random() * 1e9) | 0, gameMode);
   X.gm_events_clear();
   clearBoard();
   setMode('play');
@@ -1132,12 +1233,16 @@ function applyTexts() {
   if (tut.active) { tut.step = 0; updateTutorial(); }
   if (!$('book').classList.contains('hidden')) buildBook();
   $('best').textContent = `${t('best')}: ${localStorage.getItem('gm_best') || 0} 🪙`;
+  $('ver').textContent = 'v __BUILD__';
+  if (mode === 'shop') buildShop();
 }
 
 function toggleLang() { setLang(getLang() === 'es' ? 'en' : 'es'); applyTexts(); }
 
 const on = (id, fn) => $(id).addEventListener('click', (e) => { unlockAudio(); fn(e); });
-on('m-play', () => (localStorage.getItem('gm_tut_done') ? newGame() : startTutorial()));
+on('m-play', () => (localStorage.getItem('gm_tut_done') ? newGame(0) : startTutorial()));
+on('m-sandbox', () => newGame(2));
+on('shop-go', () => { X.gm_close_shop(); toast(t('newDay', { d: shopDay }), 2000); setMode('play'); });
 on('m-tut', startTutorial);
 on('m-book', openBook);
 on('m-lang', toggleLang);
@@ -1153,9 +1258,9 @@ on('p-lang', toggleLang);
 const toggleVoices = () => { setVoices(!voicesEnabled()); unlockAudio(); applyTexts(); };
 on('p-voices', toggleVoices);
 on('m-voices', toggleVoices);
-on('p-restart', newGame);
+on('p-restart', () => newGame());
 on('p-menu', () => setMode('menu'));
-on('o-again', newGame);
+on('o-again', () => newGame());
 on('o-menu', () => setMode('menu'));
 on('tut-skip', () => { localStorage.setItem('gm_tut_done', '1'); newGame(); });
 on('tut-go', () => { localStorage.setItem('gm_tut_done', '1'); newGame(); toast(t('start')); });

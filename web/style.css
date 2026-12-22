@@ -209,3 +209,21 @@ body:not(.ready) .overlay { display: none; }
 .bubble.shake { animation: bshake .45s; }
 .bubble.shake .fill { background: #ff3b30 !important; }
 @keyframes bshake { 20% { margin-left: -8px; } 40% { margin-left: 8px; } 60% { margin-left: -6px; } 80% { margin-left: 5px; } }
+
+/* Sandbox button + end-of-day shop ------------------------------------------ */
+.card button.sandbox { display: flex; flex-direction: column; align-items: center; margin: 6px auto 4px; background: #c9f2ff; }
+.card button.sandbox small { font-size: 11px; font-weight: 500; opacity: .75; }
+.ver { font-size: 11px; color: #9a93c4; margin: 8px 0 0; }
+.card.shop { max-width: 520px; width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow: auto; padding: 14px 14px 16px; }
+.shop-sub { margin: 2px 0 10px; font-size: 14px; }
+.shop-sub b { color: #e09a00; }
+#shop-list { display: grid; gap: 8px; margin-bottom: 12px; }
+.up { display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 8px; background: #f4f6ff; border-radius: 14px; padding: 8px 10px; text-align: left; }
+.up .ic { font-size: 26px; text-align: center; }
+.up h4 { margin: 0; font-size: 15px; }
+.up p { margin: 1px 0 3px; font-size: 12px; color: #6e679a; }
+.up .dots { font-size: 11px; letter-spacing: 2px; color: #ff4f8b; }
+.card .up button { margin: 0; min-width: 78px; padding: 8px 10px; font-size: 14px; }
+.card .up button:disabled { opacity: .45; }
+.up.maxed button { background: #dfffe4; opacity: 1; }
+.bubble.upper::after { display: none; }

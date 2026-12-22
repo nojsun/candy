@@ -2,6 +2,15 @@
 
 const STR = {
   es: {
+    sandbox: 'Modo libre', sandboxTip: 'Todo desbloqueado, 5 clientes y sin perder corazones',
+    shopTitle: '¡Fin del día {d}!', shopSub: 'Mejora tu cafetería con tus monedas', shopGo: 'Empezar día {d}',
+    maxed: 'Máx.', poor: 'Te faltan monedas', bought: '¡Mejorado!',
+    up0: 'Más sillas', up0d: '+1 cliente a la vez (hasta 5)',
+    up1: 'Decoración acogedora', up1d: 'Los clientes esperan un 12% más',
+    up2: 'Mejor proveedor', up2d: 'Los ingredientes llegan un 12% más rápido',
+    up3: 'Propinas', up3d: '+15% de monedas por pedido',
+    up4: 'Corazón extra', up4d: '+1 corazón máximo',
+    up5: 'Ingredientes frescos', up5d: 'Más ingredientes llegan ya mejorados',
     play: '¡Jugar!', tutorial: 'Tutorial', recipes: 'Recetario', resume: 'Seguir',
     menu: 'Menú', restart: 'Reiniciar', again: 'Jugar otra vez', close: 'Cerrar',
     tagline: 'Mezcla ingredientes, cocina platos y haz felices a tus clientes',
@@ -30,6 +39,15 @@ const STR = {
     lang: 'EN',
   },
   en: {
+    sandbox: 'Sandbox', sandboxTip: 'Everything unlocked, 5 customers, no hearts lost',
+    shopTitle: 'End of day {d}!', shopSub: 'Upgrade your café with your coins', shopGo: 'Start day {d}',
+    maxed: 'Max', poor: 'Not enough coins', bought: 'Upgraded!',
+    up0: 'More seats', up0d: '+1 customer at a time (up to 5)',
+    up1: 'Cozy decor', up1d: 'Customers wait 12% longer',
+    up2: 'Better supplier', up2d: 'Ingredients arrive 12% faster',
+    up3: 'Tips', up3d: '+15% coins per order',
+    up4: 'Extra heart', up4d: '+1 max heart',
+    up5: 'Fresh ingredients', up5d: 'More ingredients arrive already upgraded',
     play: 'Play!', tutorial: 'Tutorial', recipes: 'Recipe book', resume: 'Resume',
     menu: 'Menu', restart: 'Restart', again: 'Play again', close: 'Close',
     tagline: 'Mix ingredients, cook dishes and make your customers happy',

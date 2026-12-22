@@ -12,7 +12,28 @@
 pub const COLS: i32 = 6;
 pub const ROWS: i32 = 8;
 pub const CELLS: usize = (COLS * ROWS) as usize;
-pub const MAX_CUSTOMERS: usize = 3;
+pub const MAX_CUSTOMERS: usize = 5;
+
+// --- Upgrades bought in the shop between days ---------------------------------
+pub const UP_SEATS: usize = 0; // +1 customer at once (3 -> 5)
+pub const UP_PATIENCE: usize = 1; // +12% patience per level
+pub const UP_SPEED: usize = 2; // ingredients arrive 12% faster per level
+pub const UP_TIPS: usize = 3; // +15% coins per level
+pub const UP_HEARTS: usize = 4; // +1 max heart per level
+pub const UP_FRESH: usize = 5; // +8% chance a spawn comes one tier up
+pub const UP_COUNT: usize = 6;
+/// Price of each level; the row length is the max level.
+pub const UP_COSTS: [&[i32]; UP_COUNT] = [
+    &[250, 600],
+    &[80, 180, 320],
+    &[80, 180, 320],
+    &[100, 220, 380],
+    &[200, 450],
+    &[90, 200, 340],
+];
+pub const MODE_NORMAL: i32 = 0;
+pub const MODE_TUTORIAL: i32 = 1;
+pub const MODE_SANDBOX: i32 = 2;
 /// Share of a customer's full patience lost when handed the wrong dish.
 pub const WRONG_PENALTY_PCT: i32 = 20;
 
@@ -257,6 +278,8 @@ pub struct Game {
     pub items: Vec<Item>,
     next_id: i32,
     pub coins: i32,
+    /// Coins earned this run (spending doesn't lower it): the score.
+    pub earned: i32,
     pub hearts: i32,
     pub day: i32,
     pub served_today: i32,
@@ -264,6 +287,10 @@ pub struct Game {
     pub game_over: bool,
     pub paused: bool,
     pub tutorial: bool,
+    pub sandbox: bool,
+    /// Waiting in the end-of-day shop (timers stop until it closes).
+    pub shop: bool,
+    pub ups: [u8; UP_COUNT],
     spawn_timer: i32,
     pub customers: [Customer; MAX_CUSTOMERS],
     arrive_timer: [i32; MAX_CUSTOMERS],
@@ -278,12 +305,19 @@ pub const ST_LEN: usize = ST_CUSTOMERS + MAX_CUSTOMERS * 8;
 
 impl Game {
     pub fn new(seed: u32, tutorial: bool) -> Game {
+        Self::with_mode(seed, if tutorial { MODE_TUTORIAL } else { MODE_NORMAL })
+    }
+
+    pub fn with_mode(seed: u32, mode: i32) -> Game {
+        let tutorial = mode == MODE_TUTORIAL;
+        let sandbox = mode == MODE_SANDBOX;
         let mut g = Game {
             rng: seed.max(1),
             cells: [0; CELLS],
             items: Vec::with_capacity(CELLS),
             next_id: 1,
             coins: 0,
+            earned: 0,
             hearts: 3,
             day: 1,
             served_today: 0,
@@ -291,13 +325,22 @@ impl Game {
             game_over: false,
             paused: tutorial,
             tutorial,
+            sandbox,
+            shop: false,
+            ups: [0; UP_COUNT],
             spawn_timer: 0,
             customers: [Customer::default(); MAX_CUSTOMERS],
-            arrive_timer: [1500, 9000, 16000],
+            arrive_timer: [1500, 9000, 16000, 4000, 12000],
             full_cooldown: 0,
             events: Vec::with_capacity(64),
             state: vec![0; ST_LEN],
         };
+        if sandbox {
+            for (u, costs) in UP_COSTS.iter().enumerate() {
+                g.ups[u] = costs.len() as u8;
+            }
+            g.hearts = g.max_hearts();
+        }
         g.goal = g.day_goal();
         if tutorial {
             g.setup_tutorial();
@@ -355,16 +398,49 @@ impl Game {
         3 + self.day * 2
     }
     fn spawn_interval(&self) -> i32 {
-        (2200 - (self.day - 1) * 120).max(1100)
+        let base = (2200 - (self.day - 1) * 120).max(1100);
+        base * (100 - 12 * self.ups[UP_SPEED] as i32) / 100
     }
     pub fn max_customers(&self) -> usize {
-        if self.tutorial {
-            1
-        } else if self.day == 1 {
+        let base = if self.tutorial {
+            return 1;
+        } else if self.day == 1 && !self.sandbox {
             2
         } else {
             3
+        };
+        (base + self.ups[UP_SEATS] as usize).min(MAX_CUSTOMERS)
+    }
+    pub fn max_hearts(&self) -> i32 {
+        3 + self.ups[UP_HEARTS] as i32
+    }
+
+    // --- shop ------------------------------------------------------------------
+    /// Price of the next level, or -1 when maxed.
+    pub fn up_cost(&self, u: usize) -> i32 {
+        match UP_COSTS.get(u) {
+            Some(c) => c.get(self.ups[u] as usize).copied().unwrap_or(-1),
+            None => -1,
         }
+    }
+    /// 0 bought, -1 not enough coins, -2 maxed or unknown.
+    pub fn buy(&mut self, u: usize) -> i32 {
+        let cost = self.up_cost(u);
+        if cost < 0 {
+            return -2;
+        }
+        if self.coins < cost {
+            return -1;
+        }
+        self.coins -= cost;
+        self.ups[u] += 1;
+        if u == UP_HEARTS {
+            self.hearts += 1;
+        }
+        0
+    }
+    pub fn close_shop(&mut self) {
+        self.shop = false;
     }
 
     // --- board ----------------------------------------------------------------
@@ -515,7 +591,7 @@ impl Game {
     }
 
     pub fn serve(&mut self, id: i32, slot: usize) -> i32 {
-        if self.game_over || slot >= MAX_CUSTOMERS {
+        if self.game_over || self.shop || slot >= MAX_CUSTOMERS {
             return -FAIL_BLOCKED;
         }
         let Some(it) = self.item(id) else { return -FAIL_BLOCKED };
@@ -545,7 +621,9 @@ impl Game {
             // Tip up to +50% for a quick service.
             let tip = pay * c.patience.max(0) / c.patience_max.max(1) / 2;
             pay += tip;
+            pay = pay * (100 + 15 * self.ups[UP_TIPS] as i32) / 100;
             self.coins += pay;
+            self.earned += pay;
             self.customers[slot].active = false;
             self.arrive_timer[slot] = 2500 + self.range(3000) as i32;
             self.ev(EV_LEAVE, slot as i32, 1, pay);
@@ -555,7 +633,9 @@ impl Game {
                     self.day += 1;
                     self.served_today = 0;
                     self.goal = self.day_goal();
-                    self.hearts = (self.hearts + 1).min(3);
+                    self.hearts = (self.hearts + 1).min(self.max_hearts());
+                    // Normal games stop at the shop until the player closes it.
+                    self.shop = !self.sandbox;
                     self.ev(EV_DAY, self.day, self.hearts, 0);
                 }
             }
@@ -565,7 +645,7 @@ impl Game {
 
     // --- simulation ------------------------------------------------------------
     pub fn tick(&mut self, dt: i32) {
-        if self.paused || self.game_over {
+        if self.paused || self.game_over || self.shop {
             return;
         }
         let dt = dt.clamp(0, 250);
@@ -585,11 +665,14 @@ impl Game {
                     self.customers[slot].active = false;
                     self.arrive_timer[slot] = 3000 + self.range(3000) as i32;
                     self.ev(EV_LEAVE, slot as i32, 0, 0);
+                    if self.sandbox {
+                        continue; // no hearts to lose in sandbox
+                    }
                     self.hearts -= 1;
                     self.ev(EV_HEART, self.hearts, 0, 0);
                     if self.hearts <= 0 {
                         self.game_over = true;
-                        self.ev(EV_OVER, self.coins, self.day, 0);
+                        self.ev(EV_OVER, self.earned, self.day, 0);
                         return;
                     }
                 }
@@ -604,6 +687,9 @@ impl Game {
 
     /// Chains in play: fruit joins on day 2, salt on day 3.
     fn open_chains(&self) -> usize {
+        if self.sandbox {
+            return CHAINS.len();
+        }
         4 + (self.day >= 2) as usize + (self.day >= 3) as usize
     }
 
@@ -621,7 +707,8 @@ impl Game {
     }
 
     fn random_order(&mut self, max_tier: u8) -> i16 {
-        if self.day >= 2 && self.chance(14 + 4 * self.day.min(5) as u32) {
+        let d = if self.sandbox { 5 } else { self.day };
+        if d >= 2 && self.chance(14 + 4 * d.min(5) as u32) {
             let mut pool = [0u8; COMBOS.len()];
             let mut n = 0;
             for &(_, _, r) in COMBOS.iter() {
@@ -651,9 +738,10 @@ impl Game {
     }
 
     fn new_customer(&mut self, slot: usize) {
-        let max_tier = (2 + self.day).min(5) as u8;
+        let d = if self.sandbox { self.day.max(3) } else { self.day };
+        let max_tier = (2 + d).min(5) as u8;
         let a = self.random_order(max_tier);
-        let two = self.day >= 2 && self.chance(30 + 5 * self.day.min(6) as u32);
+        let two = d >= 2 && self.chance(30 + 5 * d.min(6) as u32);
         let b = if two {
             let mut b = self.random_order(max_tier.min(4));
             if b == a && KINDS[a as usize].tier >= 4 {
@@ -671,6 +759,7 @@ impl Game {
         }
         let scale = (100 - (self.day - 1) * 5).max(60);
         patience = patience * scale / 100;
+        patience = patience * (100 + 12 * self.ups[UP_PATIENCE] as i32) / 100;
         let look = self.range(8) as u8;
         self.customers[slot] = Customer {
             active: true,
@@ -744,7 +833,7 @@ impl Game {
         } else {
             CHAINS[self.range(self.open_chains() as u32) as usize]
         };
-        let tier = if self.chance(22) { 2 } else { 1 };
+        let tier = if self.chance(22 + 8 * self.ups[UP_FRESH] as u32) { 2 } else { 1 };
         let mut kind = chain_kind(cat, tier);
         let mut spots = self.free_spots(kind);
         if spots.is_empty() && tier == 2 {
@@ -780,6 +869,7 @@ impl Game {
     pub fn write_state(&mut self) -> &[i32] {
         let spawn = self.spawn_timer * 1000 / self.spawn_interval().max(1);
         let maxc = self.max_customers() as i32;
+        let max_hearts = self.max_hearts();
         let s = &mut self.state;
         s.iter_mut().for_each(|v| *v = 0);
         s[0] = self.coins;
@@ -793,6 +883,10 @@ impl Game {
         s[8] = maxc;
         s[9] = self.paused as i32;
         s[10] = self.tutorial as i32;
+        s[11] = self.sandbox as i32;
+        s[12] = self.shop as i32;
+        s[13] = max_hearts;
+        s[14] = self.earned;
         for (i, it) in self.items.iter().enumerate() {
             let o = ST_ITEMS + i * 4;
             s[o] = it.id;
@@ -832,8 +926,37 @@ fn game() -> &'static mut Game {
 pub extern "C" fn gm_init(seed: u32, tutorial: i32) {
     // SAFETY: see `game`.
     unsafe {
-        *core::ptr::addr_of_mut!(GAME) = Some(Game::new(seed, tutorial != 0));
+        *core::ptr::addr_of_mut!(GAME) = Some(Game::with_mode(seed, tutorial));
     }
+}
+#[no_mangle]
+pub extern "C" fn gm_up_count() -> i32 {
+    UP_COUNT as i32
+}
+#[no_mangle]
+pub extern "C" fn gm_up_level(u: i32) -> i32 {
+    game().ups.get(u as usize).map_or(0, |&l| l as i32)
+}
+#[no_mangle]
+pub extern "C" fn gm_up_max(u: i32) -> i32 {
+    UP_COSTS.get(u as usize).map_or(0, |c| c.len() as i32)
+}
+#[no_mangle]
+pub extern "C" fn gm_up_cost(u: i32) -> i32 {
+    game().up_cost(u as usize)
+}
+#[no_mangle]
+pub extern "C" fn gm_buy(u: i32) -> i32 {
+    game().buy(u as usize)
+}
+#[no_mangle]
+pub extern "C" fn gm_close_shop() {
+    game().close_shop()
+}
+/// Test hook: add coins.
+#[no_mangle]
+pub extern "C" fn gm_add_coins(n: i32) {
+    game().coins += n;
 }
 #[no_mangle]
 pub extern "C" fn gm_tick(dt_ms: i32) {
@@ -1049,23 +1172,60 @@ mod tests {
 mod fuzz {
     use super::*;
 
+    #[test]
+    fn shop_and_sandbox() {
+        let mut g = Game::new(4, false);
+        assert_eq!(g.max_customers(), 2);
+        g.day = 2;
+        assert_eq!(g.max_customers(), 3);
+        assert_eq!(g.buy(UP_SEATS), -1, "no coins yet");
+        g.coins = 10_000;
+        assert_eq!(g.buy(UP_SEATS), 0);
+        assert_eq!(g.buy(UP_SEATS), 0);
+        assert_eq!(g.buy(UP_SEATS), -2, "maxed");
+        assert_eq!(g.max_customers(), 5);
+        assert_eq!(g.coins, 10_000 - 850);
+        g.buy(UP_HEARTS);
+        assert_eq!((g.hearts, g.max_hearts()), (4, 4));
+        // The shop stops time.
+        g.shop = true;
+        let p = g.items.len();
+        g.tick(5000);
+        assert_eq!(g.items.len(), p);
+        g.close_shop();
+
+        let mut s = Game::with_mode(9, MODE_SANDBOX);
+        assert_eq!(s.max_customers(), 5);
+        assert_eq!(s.open_chains(), CHAINS.len());
+        for _ in 0..3000 { s.tick(200); }
+        assert!(!s.game_over, "sandbox never ends");
+        assert_eq!(s.hearts, 5);
+    }
+
     /// Random player: merges, moves, serves, trashes. Must never panic and
     /// the board must stay consistent with the item list.
     #[test]
     fn random_play_never_panics() {
-        for seed in 1..200u32 {
-            let mut g = Game::new(seed * 7919, false);
+        for seed in 1..300u32 {
+            let mode = (seed % 3) as i32 * 2 % 3; // normal and sandbox, some tutorial
+            let mut g = Game::with_mode(seed * 7919, mode);
+            g.paused = false;
             let mut r = seed;
             let mut next = || { r ^= r << 13; r ^= r >> 17; r ^= r << 5; r };
             for _ in 0..3000 {
                 g.tick(200);
+                if g.shop {
+                    g.coins += (next() % 400) as i32;
+                    g.buy((next() % 7) as usize);
+                    if next() % 3 == 0 { g.close_shop(); }
+                }
                 if g.items.len() >= 2 {
                     let a = g.items[(next() as usize) % g.items.len()].id;
                     let b = g.items[(next() as usize) % g.items.len()].id;
                     match next() % 5 {
                         0 | 1 => { g.merge(a, b); }
                         2 => { g.move_item(a, (next() % 6) as i32, (next() % 8) as i32); }
-                        3 => { g.serve(a, (next() % 3) as usize); }
+                        3 => { g.serve(a, (next() % 6) as usize); }
                         _ => { if next() % 4 == 0 { g.trash(a); } }
                     }
                 }
@@ -1087,4 +1247,15 @@ pub extern "C" fn gm_set_day(day: i32) {
     let g = game();
     g.day = day.max(1);
     g.goal = g.day_goal();
+}
+
+/// Test hook: finish the current day as if its goal was met.
+#[no_mangle]
+pub extern "C" fn gm_end_day() {
+    let g = game();
+    g.day += 1;
+    g.served_today = 0;
+    g.goal = g.day_goal();
+    g.shop = !g.sandbox;
+    g.ev(EV_DAY, g.day, g.hearts, 0);
 }
