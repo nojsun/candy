@@ -31,6 +31,9 @@ pub const UP_COSTS: [&[i32]; UP_COUNT] = [
     &[200, 450],
     &[90, 200, 340],
 ];
+/// Store: the first ingredient bought each day costs this, then it doubles.
+pub const STORE_BASE: i32 = 4;
+pub const STORE_MAX: i32 = 512;
 pub const MODE_NORMAL: i32 = 0;
 pub const MODE_TUTORIAL: i32 = 1;
 pub const MODE_SANDBOX: i32 = 2;
@@ -291,6 +294,8 @@ pub struct Game {
     /// Waiting in the end-of-day shop (timers stop until it closes).
     pub shop: bool,
     pub ups: [u8; UP_COUNT],
+    /// Ingredients bought in the store today (sets the price).
+    pub bought_today: u32,
     spawn_timer: i32,
     pub customers: [Customer; MAX_CUSTOMERS],
     arrive_timer: [i32; MAX_CUSTOMERS],
@@ -328,6 +333,7 @@ impl Game {
             sandbox,
             shop: false,
             ups: [0; UP_COUNT],
+            bought_today: 0,
             spawn_timer: 0,
             customers: [Customer::default(); MAX_CUSTOMERS],
             arrive_timer: [1500, 9000, 16000, 4000, 12000],
@@ -438,6 +444,36 @@ impl Game {
             self.hearts += 1;
         }
         0
+    }
+    /// Price of the next store ingredient (free in sandbox).
+    pub fn store_price(&self) -> i32 {
+        if self.sandbox {
+            0
+        } else {
+            (STORE_BASE << self.bought_today.min(16)).min(STORE_MAX)
+        }
+    }
+    /// Buy a tier-1 ingredient of chain `cat`: its item id, or
+    /// -1 not enough coins, -2 no room, -3 chain not open yet.
+    pub fn store_buy(&mut self, cat: u8) -> i32 {
+        if self.game_over || self.tutorial || !CHAINS[..self.open_chains()].contains(&cat) {
+            return -3;
+        }
+        let price = self.store_price();
+        if self.coins < price {
+            return -1;
+        }
+        let kind = chain_kind(cat, 1);
+        let spots = self.free_spots(kind);
+        if spots.is_empty() {
+            return -2;
+        }
+        let (x, y) = spots[self.range(spots.len() as u32) as usize];
+        self.coins -= price;
+        self.bought_today += 1;
+        let id = self.place(kind, x, y);
+        self.ev(EV_SPAWN, id, kind as i32, 0);
+        id
     }
     pub fn close_shop(&mut self) {
         self.shop = false;
@@ -634,6 +670,7 @@ impl Game {
                     self.served_today = 0;
                     self.goal = self.day_goal();
                     self.hearts = (self.hearts + 1).min(self.max_hearts());
+                    self.bought_today = 0;
                     // Normal games stop at the shop until the player closes it.
                     self.shop = !self.sandbox;
                     self.ev(EV_DAY, self.day, self.hearts, 0);
@@ -950,6 +987,19 @@ pub extern "C" fn gm_buy(u: i32) -> i32 {
     game().buy(u as usize)
 }
 #[no_mangle]
+pub extern "C" fn gm_store_price() -> i32 {
+    game().store_price()
+}
+#[no_mangle]
+pub extern "C" fn gm_store_buy(cat: i32) -> i32 {
+    game().store_buy(cat.clamp(0, 255) as u8)
+}
+/// Chains open now, in CHAINS order (fruit from day 2, salt from day 3).
+#[no_mangle]
+pub extern "C" fn gm_open_chains() -> i32 {
+    game().open_chains() as i32
+}
+#[no_mangle]
 pub extern "C" fn gm_close_shop() {
     game().close_shop()
 }
@@ -1194,6 +1244,18 @@ mod fuzz {
         assert_eq!(g.items.len(), p);
         g.close_shop();
 
+        // Store: price doubles up to the cap, resets with the day.
+        let mut st = Game::new(21, false);
+        st.coins = 5000;
+        let mut prices = vec![];
+        for _ in 0..10 {
+            prices.push(st.store_price());
+            let before = st.items.len();
+            if st.store_buy(CAT_CANDY) > 0 { assert_eq!(st.items.len(), before + 1); }
+        }
+        assert_eq!(&prices[..9], &[4, 8, 16, 32, 64, 128, 256, 512, 512]);
+        assert_eq!(st.store_buy(CAT_SALT), -3, "salt opens on day 3");
+
         let mut s = Game::with_mode(9, MODE_SANDBOX);
         assert_eq!(s.max_customers(), 5);
         assert_eq!(s.open_chains(), CHAINS.len());
@@ -1257,5 +1319,6 @@ pub extern "C" fn gm_end_day() {
     g.served_today = 0;
     g.goal = g.day_goal();
     g.shop = !g.sandbox;
+    g.bought_today = 0;
     g.ev(EV_DAY, g.day, g.hearts, 0);
 }

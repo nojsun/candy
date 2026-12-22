@@ -227,3 +227,12 @@ body:not(.ready) .overlay { display: none; }
 .card .up button:disabled { opacity: .45; }
 .up.maxed button { background: #dfffe4; opacity: 1; }
 .bubble.upper::after { display: none; }
+
+.card.store { max-width: 460px; width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow: auto; padding: 14px; }
+#store-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.st { background: #f4f6ff; border-radius: 14px; padding: 6px 4px 8px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.st img { width: 64px; height: 64px; }
+.st span { font-size: 13px; font-weight: 600; }
+.card .st button { margin: 2px 0 0; padding: 6px 10px; font-size: 14px; min-width: 70px; }
+.card .st button:disabled { opacity: .45; }
+body:not([data-mode="play"]) #store-btn { opacity: .4; pointer-events: none; }

@@ -1039,6 +1039,7 @@ function clearBoard() {
 function setMode(m) {
   mode = m;
   document.body.dataset.mode = m;
+  $('store').classList.add('hidden');
   X.gm_set_paused(m === 'play' ? 0 : 1);
   $('menu').classList.toggle('hidden', m !== 'menu');
   $('pause').classList.toggle('hidden', m !== 'pause');
@@ -1205,6 +1206,49 @@ function closeRecipe() {
   if (recipeReturnPaused && mode === 'play') X.gm_set_paused(0);
 }
 
+// ---------------------------------------------------------------------------
+// Ingredient store: buy a basic ingredient; the price doubles with each buy
+// of the day, up to 512 (Rust decides the price).
+
+const CHAIN_CATS = [0, 1, 2, 3, 5, 6];
+function openStore() {
+  if (mode !== 'play') return;
+  X.gm_set_paused(1);
+  buildStore();
+  $('store').classList.remove('hidden');
+}
+function buildStore() {
+  readState();
+  const lang = getLang();
+  const price = X.gm_store_price();
+  $('store-sub').textContent = t(gameMode === 2 ? 'storeFree' : 'storeSub');
+  $('store-coins').textContent = String(S[0]);
+  const list = $('store-list');
+  list.innerHTML = '';
+  CHAIN_CATS.slice(0, X.gm_open_chains()).forEach((cat) => {
+    const kind = KINDS.findIndex((kd) => kd.cat === cat && kd.tier === 1);
+    const el = document.createElement('div');
+    el.className = 'st';
+    const img = new Image(); img.src = THUMBS[kind]; img.alt = ''; img.draggable = false;
+    const name = document.createElement('span'); name.textContent = ITEM_NAMES[kind][lang];
+    const b = document.createElement('button');
+    b.textContent = price ? `🪙 ${price}` : t('free');
+    b.disabled = price > S[0];
+    b.addEventListener('click', () => {
+      unlockAudio();
+      const r = X.gm_store_buy(cat);
+      if (r > 0) { sfx.coins(); pump(); updateHud(); buildStore(); }
+      else { sfx.fail(); toast(t(r === -2 ? 'noRoom' : 'poor'), 1400); }
+    });
+    el.append(img, name, b);
+    list.appendChild(el);
+  });
+}
+function closeStore() {
+  $('store').classList.add('hidden');
+  if (mode === 'play') X.gm_set_paused(0);
+}
+
 let bookReturn = 'menu';
 function openBook() {
   bookReturn = mode;
@@ -1235,6 +1279,7 @@ function applyTexts() {
   $('best').textContent = `${t('best')}: ${localStorage.getItem('gm_best') || 0} 🪙`;
   $('ver').textContent = 'v __BUILD__';
   if (mode === 'shop') buildShop();
+  if (!$('store').classList.contains('hidden')) buildStore();
 }
 
 function toggleLang() { setLang(getLang() === 'es' ? 'en' : 'es'); applyTexts(); }
@@ -1248,6 +1293,8 @@ on('m-book', openBook);
 on('m-lang', toggleLang);
 on('lang', toggleLang);
 on('book-btn', openBook);
+on('store-btn', openStore);
+on('store-close', closeStore);
 on('book-close', closeBook);
 on('recipe-close', closeRecipe);
 on('sound', () => { setMuted(!isMuted()); applyTexts(); });
@@ -1270,7 +1317,8 @@ document.addEventListener('visibilitychange', () => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (!$('recipe').classList.contains('hidden')) closeRecipe();
+    if (!$('store').classList.contains('hidden')) closeStore();
+    else if (!$('recipe').classList.contains('hidden')) closeRecipe();
     else if (!$('book').classList.contains('hidden')) closeBook();
     else if (mode === 'play') setMode('pause');
     else if (mode === 'pause') setMode('play');

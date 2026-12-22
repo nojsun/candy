@@ -21,6 +21,7 @@
   <div class="right">
     <div class="pill coin">🪙 <b id="coins">0</b></div>
     <button class="icon" id="book-btn" aria-label="Recetario">📖</button>
+    <button class="icon" id="store-btn" aria-label="Tienda">🛒</button>
     <button class="icon" id="sound" aria-label="Sonido">🔊</button>
     <button class="icon txt" id="lang" aria-label="Idioma">EN</button>
     <button class="icon" id="pause-btn" aria-label="Pausa"><b>II</b></button>
@@ -94,6 +95,15 @@
     <h2 data-t="howTo"></h2>
     <div id="recipe-body"></div>
     <button class="big" id="recipe-close" data-t="gotIt"></button>
+  </div>
+</section>
+
+<section id="store" class="overlay hidden">
+  <div class="card store">
+    <h2 data-t="store"></h2>
+    <p class="shop-sub"><span id="store-sub"></span> · 🪙 <b id="store-coins">0</b></p>
+    <div id="store-list"></div>
+    <button class="big" id="store-close" data-t="close"></button>
   </div>
 </section>
 
