@@ -404,9 +404,16 @@ impl Game {
     fn day_goal(&self) -> i32 {
         3 + self.day * 2
     }
+    fn used_cells(&self) -> i32 {
+        self.cells.iter().filter(|&&c| c != 0).count() as i32
+    }
+    /// Time between spawns. It stretches as the board fills, so trashing or
+    /// serving actually buys breathing room: normal up to 16 of 48 cells,
+    /// about 2x at 28 and 3x at 40.
     fn spawn_interval(&self) -> i32 {
-        let base = (2200 - (self.day - 1) * 120).max(1100);
-        base * (100 - 8 * self.ups[UP_SPEED] as i32) / 100
+        let base = (2600 - (self.day - 1) * 120).max(1300);
+        let base = base * (100 - 8 * self.ups[UP_SPEED] as i32) / 100;
+        base * (100 + (self.used_cells() - 16).max(0) * 8) / 100
     }
     pub fn max_customers(&self) -> usize {
         let base = if self.tutorial {
@@ -851,7 +858,12 @@ impl Game {
         }
         let short: i32 = deficit.iter().map(|d| (*d).max(0)).sum();
         let wanted: i32 = need.iter().sum();
-        let cat = if short > 0 && self.chance(80) {
+        // Over half full: only bring what the open orders still lack.
+        let crowded = self.used_cells() * 2 >= CELLS as i32 && !self.tutorial;
+        if crowded && short == 0 {
+            return 0;
+        }
+        let cat = if short > 0 && (crowded || self.chance(80)) {
             // Weighted by how much is missing.
             let mut r = self.range(short as u32) as i32;
             let mut pick = 0;
@@ -1273,6 +1285,11 @@ mod fuzz {
         assert_eq!(s.open_chains(), CHAINS.len());
         for _ in 0..3000 { s.tick(200); }
         assert!(!s.game_over, "sandbox never ends");
+        // A crowded board slows spawns down.
+        let mut c = Game::new(31, false);
+        let calm = c.spawn_interval();
+        for x in 0..COLS { for y in 0..5 { if c.cells[Game::idx(x, y)] == 0 { c.place(0, x, y); } } }
+        assert!(c.spawn_interval() > calm * 2, "{} vs {}", c.spawn_interval(), calm);
         assert_eq!(s.hearts, 8);
     }
 
