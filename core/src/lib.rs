@@ -32,8 +32,7 @@ pub const UP_COSTS: [&[i32]; UP_COUNT] = [
     &[120, 250, 420, 650, 950],
     &[70, 150, 270, 430, 680],
 ];
-/// Store: the first ingredient bought each day costs this, then it doubles.
-pub const STORE_BASE: i32 = 4;
+/// Store prices follow Fibonacci (1, 1, 2, 3, 5, 8...) per buy of the day, capped.
 pub const STORE_MAX: i32 = 512;
 pub const MODE_NORMAL: i32 = 0;
 pub const MODE_TUTORIAL: i32 = 1;
@@ -465,7 +464,11 @@ impl Game {
         if self.sandbox {
             0
         } else {
-            (STORE_BASE << self.bought_today.min(16)).min(STORE_MAX)
+            let (mut a, mut b) = (1i32, 1i32);
+            for _ in 0..self.bought_today.min(20) {
+                (a, b) = (b, a + b);
+            }
+            a.min(STORE_MAX)
         }
     }
     /// Buy a tier-1 ingredient of chain `cat`: its item id, or
@@ -1272,12 +1275,12 @@ mod fuzz {
         let mut st = Game::new(21, false);
         st.coins = 5000;
         let mut prices = vec![];
-        for _ in 0..10 {
+        for _ in 0..16 {
             prices.push(st.store_price());
             let before = st.items.len();
             if st.store_buy(CAT_CANDY) > 0 { assert_eq!(st.items.len(), before + 1); }
         }
-        assert_eq!(&prices[..9], &[4, 8, 16, 32, 64, 128, 256, 512, 512]);
+        assert_eq!(&prices, &[1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 512, 512]);
         assert_eq!(st.store_buy(CAT_SALT), -3, "salt opens on day 3");
 
         let mut s = Game::with_mode(9, MODE_SANDBOX);

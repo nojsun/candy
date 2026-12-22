@@ -2,7 +2,7 @@
 
 const STR = {
   es: {
-    store: 'Tienda', storeSub: 'Cada compra del día cuesta el doble (máx. 512)', storeFree: 'Gratis en el modo libre', free: 'Gratis', noRoom: 'No hay sitio en el tablero',
+    store: 'Tienda', storeSub: 'El precio sube con cada compra del día: 1, 1, 2, 3, 5, 8… (máx. 512)', storeFree: 'Gratis en el modo libre', free: 'Gratis', noRoom: 'No hay sitio en el tablero',
     sandbox: 'Modo libre', sandboxTip: 'Todo desbloqueado, 5 clientes y sin perder corazones',
     shopTitle: '¡Fin del día {d}!', shopSub: 'Mejora tu cafetería con tus monedas', shopGo: 'Empezar día {d}',
     maxed: 'Máx.', poor: 'Te faltan monedas', bought: '¡Mejorado!',
@@ -40,7 +40,7 @@ const STR = {
     lang: 'EN',
   },
   en: {
-    store: 'Store', storeSub: 'Each buy today costs double (max 512)', storeFree: 'Free in sandbox', free: 'Free', noRoom: 'No room on the board',
+    store: 'Store', storeSub: 'Each buy today costs more: 1, 1, 2, 3, 5, 8… (max 512)', storeFree: 'Free in sandbox', free: 'Free', noRoom: 'No room on the board',
     sandbox: 'Sandbox', sandboxTip: 'Everything unlocked, 5 customers, no hearts lost',
     shopTitle: 'End of day {d}!', shopSub: 'Upgrade your café with your coins', shopGo: 'Start day {d}',
     maxed: 'Max', poor: 'Not enough coins', bought: 'Upgraded!',
