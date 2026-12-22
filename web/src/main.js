@@ -252,6 +252,7 @@ for (let i = 0; i < MAXC; i++) {
 }
 
 let portrait = true;
+let HUD_BOTTOM = 60;
 // The canvas box as laid out (mobile browser bars make innerHeight unreliable).
 const VIEW = { x: 0, y: 0, w: innerWidth, h: innerHeight };
 function measure() {
@@ -268,7 +269,7 @@ function layout() {
   if (portrait) {
     [-2.1, 0, 2.1].forEach((x, i) => cust[i].home.set(x, 0, -5.9));
     trash.position.set(2.15, -0.2, 5.25);
-    pts.push([-3.4, 0, -4.4], [3.4, 0, -4.4], [-3.4, 0, 6.0], [3.4, 0, 6.0], [-3.1, 5.0, -5.9], [3.1, 5.0, -5.9]);
+    pts.push([-3.4, 0, -4.4], [3.4, 0, -4.4], [-3.4, 0, 6.0], [3.4, 0, 6.0], [-3.1, 2.45, -5.9], [3.1, 2.45, -5.9]);
   } else {
     [-2.7, 0, 2.7].forEach((z, i) => cust[i].home.set(-5.3, 0, z - 0.4));
     trash.position.set(5.0, -0.2, -0.3);
@@ -277,8 +278,21 @@ function layout() {
   for (const c of cust) c.stool.position.set(c.home.x, -0.2, c.home.z);
   decorFor(portrait);
   renderer.shadowMap.needsUpdate = true;
-  const hudTop = (portrait ? 74 : 66) / h * 2;
-  const hudBottom = (portrait ? Math.min(150, h * 0.17) : 20) / h * 2;
+  // Size order bubbles so three of them fit side by side, then keep room
+  // for them under the top bar and for the tutorial card at the bottom.
+  const cell = portrait
+    ? Math.max(34, Math.min(64, Math.floor((w / 3 - 32) / 2)))
+    : Math.max(40, Math.min(64, Math.floor(h * 0.075)));
+  document.documentElement.style.setProperty('--cell', cell + 'px');
+  HUD_BOTTOM = $('hud').getBoundingClientRect().bottom;
+  const bubbleH = Math.round(cell * 1.4 + 30);
+  const tutEl = $('tut');
+  const tutH = tutEl.classList.contains('hidden') ? 0 : tutEl.offsetHeight + 12;
+  document.documentElement.style.setProperty('--tutH', tutH + 'px');
+  const topPx = portrait ? HUD_BOTTOM + bubbleH + 12 : HUD_BOTTOM + 8;
+  const bottomPx = portrait ? Math.max(tutH, 44) : Math.max(20, tutH && 0);
+  const hudTop = topPx / h * 2;
+  const hudBottom = bottomPx / h * 2;
   fitCamera(pts.map((p) => new THREE.Vector3(...p)), portrait ? 57 : 60, hudTop, hudBottom);
 }
 
@@ -526,7 +540,11 @@ function updateBubble(i, active) {
   b.classList.toggle('side', !portrait);
   if (portrait) {
     const p = toScreen(custHeadWorld(i, _v));
-    b.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -100%)`;
+    const bh = b.offsetHeight || 0;
+    const y = Math.max(p.y, HUD_BOTTOM + 4 + bh);
+    const half = (b.offsetWidth || 0) / 2;
+    const x = Math.min(Math.max(p.x, VIEW.x + half + 2), VIEW.x + VIEW.w - half - 2);
+    b.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
   } else {
     const h = cust[i].holder.position;
     const p = toScreen(_v.set(h.x - 0.75, 1.35 + h.y, h.z));
@@ -805,6 +823,8 @@ function updateTutorial() {
     $('tut-text').innerHTML = t('t' + step);
     $('tut-step').textContent = `${step}/6`;
     $('tut-go').classList.toggle('hidden', step !== 6);
+    $('tut-skip').classList.toggle('hidden', step === 6);
+    layout();
   }
 }
 function tutorialTargets() {
@@ -895,6 +915,7 @@ function setMode(m) {
   $('over').classList.toggle('hidden', m !== 'over');
   $('tut').classList.toggle('hidden', m !== 'tutorial');
   if (m !== 'tutorial') tut.active = false;
+  layout();
 }
 
 function newGame() {
@@ -1027,6 +1048,8 @@ function applyTexts() {
   $('lang').textContent = t('lang');
   $('m-lang').textContent = getLang() === 'es' ? 'English' : 'Español';
   $('sound').textContent = isMuted() ? '🔇' : '🔊';
+  $('p-sound').textContent = (isMuted() ? '🔇 ' : '🔊 ') + t('sound');
+  $('p-lang').textContent = getLang() === 'es' ? 'English' : 'Español';
   for (const c of cust) c.wantsKey = '';
   Object.keys(hudCache).forEach((k) => delete hudCache[k]);
   if (tut.active) { tut.step = 0; updateTutorial(); }
@@ -1048,6 +1071,8 @@ on('recipe-close', closeRecipe);
 on('sound', () => { setMuted(!isMuted()); applyTexts(); });
 on('pause-btn', () => { if (mode === 'play') setMode('pause'); else if (mode === 'tutorial') setMode('menu'); });
 on('p-resume', () => setMode('play'));
+on('p-sound', () => { setMuted(!isMuted()); applyTexts(); });
+on('p-lang', toggleLang);
 on('p-restart', newGame);
 on('p-menu', () => setMode('menu'));
 on('o-again', newGame);

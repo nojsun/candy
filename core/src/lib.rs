@@ -992,3 +992,11 @@ mod fuzz {
         }
     }
 }
+
+/// Test hook: jump to a later day (used by the layout checks).
+#[no_mangle]
+pub extern "C" fn gm_set_day(day: i32) {
+    let g = game();
+    g.day = day.max(1);
+    g.goal = g.day_goal();
+}

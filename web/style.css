@@ -59,9 +59,18 @@ body[data-mode="menu"] #hud { opacity: 0; }
   .icon { width: 34px; height: 34px; font-size: 16px; }
   .right { gap: 4px; }
 }
-@media (max-width: 380px) {
-  #lang { display: none; }
+@media (max-width: 480px) {
+  #lang, #sound { display: none; }
+  .pill.center { line-height: 1.1; }
+  #goal { display: block; font-size: 11px; color: #6e679a; }
+  .bubble { padding: 4px 4px 5px; border-radius: 14px; }
+  .wants { gap: 3px; }
+  .bar { height: 6px; margin-top: 4px; }
+  #tut { padding: 8px 12px; border-radius: 18px; }
+  #tut p { font-size: 14.5px; margin: 2px 0 6px; }
+  .chef { font-size: 20px; }
 }
+body[data-mode="tutorial"] #toast { bottom: calc(var(--tutH, 0px) + 8px); }
 
 /* Customer bubbles ---------------------------------------------------------- */
 #bubbles { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
@@ -76,7 +85,7 @@ body[data-mode="menu"] #hud { opacity: 0; }
 .bubble.hidden { display: none; }
 .bubble.side::after { left: auto; right: -9px; bottom: auto; top: 50%; margin: -9px 0 0; border: 9px solid transparent; border-left-color: #fff; border-right: 0; }
 .wants { display: flex; gap: 4px; }
-.want { position: relative; width: clamp(44px, 7.5vh, 64px); height: clamp(44px, 7.5vh, 64px); border-radius: 12px; background: #f1f6ff; }
+.want { position: relative; width: var(--cell, 56px); border-radius: 12px; background: #f1f6ff; }
 .want img { width: 100%; height: 100%; display: block; }
 .want.done { background: #dfffe4; }
 .want.done img { opacity: .35; }
@@ -154,7 +163,9 @@ body[data-mode="menu"] #hud { opacity: 0; }
 }
 #tut p { margin: 4px 0 8px; font-weight: 400; font-size: 16px; line-height: 1.3; }
 #tut p b { color: #ff4f8b; font-weight: 600; }
-.tut-head { display: flex; justify-content: space-between; align-items: center; color: #8a83b0; font-size: 14px; }
+.tut-head { display: flex; gap: 8px; align-items: center; color: #8a83b0; font-size: 14px; }
+.tut-head .grow { flex: 1; }
+#tut p { margin-bottom: 2px; }
 .chef { font-size: 26px; }
 #tut button { padding: 7px 14px; font-size: 15px; margin: 0 4px; }
 #tut button.go { background: #ffcf3f; box-shadow: 0 4px 0 #e09a00; color: #6b3a00; }
@@ -174,10 +185,11 @@ body:not(.ready) .overlay { display: none; }
 /* Recipe under each order --------------------------------------------------- */
 .bubble { pointer-events: auto; cursor: pointer; }
 .want { height: auto; display: flex; flex-direction: column; align-items: center; padding-bottom: 2px; }
-.want > img { width: clamp(44px, 7.5vh, 64px); height: clamp(44px, 7.5vh, 64px); }
+.want > img { width: var(--cell, 56px); height: var(--cell, 56px); }
 .rec { display: flex; align-items: center; gap: 1px; background: #fff; border-radius: 8px; padding: 1px 3px; margin-top: -4px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
-.rec img { width: 22px; height: 22px; }
-.rec b { font-size: 11px; color: #ff4f8b; }
+.rec img { width: calc(var(--cell, 56px) * 0.36); height: calc(var(--cell, 56px) * 0.36); }
+.rec b { font-size: calc(var(--cell, 56px) * 0.2); color: #ff4f8b; }
+.rec { max-width: 100%; overflow: hidden; }
 .want.done .rec { display: none; }
 #recipe-body { overflow-y: auto; touch-action: pan-y; text-align: left; }
 #recipe-body h3 { margin: 8px 0 2px; color: #2f8cf5; }
