@@ -16,7 +16,7 @@ function loadVoices() {
   if (voiceBufs || !ctx) return;
   voiceBufs = [];
   for (let i = 0; i < VOICE_COUNT; i++) {
-    fetch(`voices/mad${i + 1}.mp3`).then((r) => r.arrayBuffer())
+    fetch(`voices/mad${i + 1}.mp3?v=2`).then((r) => r.arrayBuffer())
       .then((b) => new Promise((ok, bad) => ctx.decodeAudioData(b, ok, bad)))
       .then((buf) => { voiceBufs[i] = buf; }).catch(() => {});
   }
