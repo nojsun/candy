@@ -280,20 +280,29 @@ function layout() {
   renderer.shadowMap.needsUpdate = true;
   // Size order bubbles so three of them fit side by side, then keep room
   // for them under the top bar and for the tutorial card at the bottom.
-  const cell = portrait
-    ? Math.max(34, Math.min(64, Math.floor((w / 3 - 32) / 2)))
+  let cell = portrait
+    ? Math.max(30, Math.min(64, Math.floor((w / 3 - 32) / 2)))
     : Math.max(40, Math.min(64, Math.floor(h * 0.075)));
-  document.documentElement.style.setProperty('--cell', cell + 'px');
-  HUD_BOTTOM = $('hud').getBoundingClientRect().bottom;
-  const bubbleH = Math.round(cell * 1.4 + 30);
-  const tutEl = $('tut');
-  const tutH = tutEl.classList.contains('hidden') ? 0 : tutEl.offsetHeight + 12;
-  document.documentElement.style.setProperty('--tutH', tutH + 'px');
-  const topPx = portrait ? HUD_BOTTOM + bubbleH + 12 : HUD_BOTTOM + 8;
-  const bottomPx = portrait ? Math.max(tutH, 44) : Math.max(20, tutH && 0);
-  const hudTop = topPx / h * 2;
-  const hudBottom = bottomPx / h * 2;
-  fitCamera(pts.map((p) => new THREE.Vector3(...p)), portrait ? 57 : 60, hudTop, hudBottom);
+  const fit = () => {
+    document.documentElement.style.setProperty('--cell', cell + 'px');
+    HUD_BOTTOM = $('hud').getBoundingClientRect().bottom;
+    const bubbleH = Math.round(cell * 1.4 + 30);
+    const tutEl = $('tut');
+    const tutH = tutEl.classList.contains('hidden') ? 0 : tutEl.offsetHeight + 12;
+    document.documentElement.style.setProperty('--tutH', tutH + 'px');
+    const topPx = portrait ? HUD_BOTTOM + bubbleH + 12 : HUD_BOTTOM + 8;
+    const bottomPx = portrait ? Math.max(tutH, 44) : Math.max(20, tutH && 0);
+    fitCamera(pts.map((p) => new THREE.Vector3(...p)), portrait ? 57 : 60, topPx / h * 2, bottomPx / h * 2);
+  };
+  fit();
+  if (portrait) {
+    // Customers stand closer on screen than w / 3 when the board doesn't
+    // fill the width: size a two-dish bubble to the real gap between them.
+    camera.updateMatrixWorld();
+    const gap = toScreen(_v.copy(cust[1].home)).x - toScreen(_v.copy(cust[0].home)).x;
+    const fitCell = Math.max(26, Math.floor((gap - 22) / 2));
+    if (fitCell < cell) { cell = fitCell; fit(); }
+  }
 }
 
 function fitCamera(points, tiltDeg, top, bottom) {
@@ -498,6 +507,30 @@ function updateCustomers(dt, now) {
     h.visible = c.anim !== 'gone';
     updateBubble(i, active);
   }
+  if (portrait) placeBubbles();
+}
+
+// Keep the order bubbles side by side: never on top of each other, never
+// past the screen edges, shrunk a little if three wide ones can't fit.
+function placeBubbles() {
+  const list = cust.filter((c) => c.bShow).sort((a, b) => a.bx - b.bx);
+  if (!list.length) return;
+  const gap = 4, left = VIEW.x + 2, right = VIEW.x + VIEW.w - 2;
+  const total = list.reduce((t, c) => t + c.bw, 0) + gap * (list.length - 1);
+  const k = Math.min(1, (right - left) / total);
+  for (const c of list) c.half = c.bw * k / 2;
+  let edge = left;
+  for (const c of list) { c.bx = Math.max(c.bx, edge + c.half); edge = c.bx + c.half + gap; }
+  edge = right;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const c = list[i];
+    c.bx = Math.min(c.bx, edge - c.half); edge = c.bx - c.half - gap;
+  }
+  for (const c of list) {
+    const y = Math.max(c.by, HUD_BOTTOM + 4 + c.bh * k);
+    c.bubble.style.transform = `translate(${c.bx}px, ${y}px) translate(-50%, -100%) scale(${k})`;
+    c.bubble.style.transformOrigin = '50% 100%';
+  }
 }
 
 const _p = new THREE.Vector3();
@@ -511,6 +544,7 @@ function updateBubble(i, active) {
   const b = c.bubble;
   const show = active && (c.anim === 'idle' || c.anim === 'bounce' || c.anim === 'in' || c.anim === 'annoyed');
   b.classList.toggle('hidden', !show);
+  c.bShow = show;
   if (!show) return;
   const o = ST_CUST + i * 8;
   const key = `${S[o + 2]},${S[o + 3]},${S[o + 4]},${S[o + 5]},${getLang()}`;
@@ -549,15 +583,13 @@ function updateBubble(i, active) {
   b.classList.toggle('side', !portrait);
   if (portrait) {
     const p = toScreen(custHeadWorld(i, _v));
-    const bh = b.offsetHeight || 0;
-    const y = Math.max(p.y, HUD_BOTTOM + 4 + bh);
-    const half = (b.offsetWidth || 0) / 2;
-    const x = Math.min(Math.max(p.x, VIEW.x + half + 2), VIEW.x + VIEW.w - half - 2);
-    b.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+    c.bx = p.x; c.by = p.y;
+    c.bw = b.offsetWidth || 0; c.bh = b.offsetHeight || 0;
   } else {
     const h = cust[i].holder.position;
     const p = toScreen(_v.set(h.x - 0.75, 1.35 + h.y, h.z));
     b.style.transform = `translate(${p.x}px, ${p.y}px) translate(-100%, -50%)`;
+    b.style.transformOrigin = '';
   }
 }
 
@@ -926,7 +958,7 @@ function updateMarks(now) {
 // Discovered recipes (saved in the browser)
 
 const found = new Set(JSON.parse(localStorage.getItem('gm_found') || '[]'));
-KINDS.forEach((kd, i) => { if (kd.tier === 1 && kd.cat < 4) found.add(i); });
+KINDS.forEach((kd, i) => { if (kd.tier === 1 && kd.cat !== 4) found.add(i); });
 function discover(kind) {
   if (found.has(kind)) return;
   found.add(kind);
@@ -1002,7 +1034,8 @@ function buildBook() {
   prog.className = 'found';
   prog.textContent = t('discovered', { n: count, t: total });
   el.insertBefore(prog, help);
-  for (let c = 0; c < 4; c++) {
+  for (const c of [0, 1, 2, 3, 5, 6]) {
+    const start = KINDS.findIndex((kd) => kd.cat === c && kd.tier === 1);
     const h = document.createElement('h3');
     h.textContent = CATEGORY_NAMES[c][lang];
     el.appendChild(h);
@@ -1010,7 +1043,7 @@ function buildBook() {
     row.className = 'bk-row';
     for (let tier = 0; tier < 5; tier++) {
       if (tier) row.appendChild(sym('×2 →'));
-      row.appendChild(cell(c * 5 + tier));
+      row.appendChild(cell(start + tier));
     }
     el.appendChild(row);
   }

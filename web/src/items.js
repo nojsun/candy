@@ -56,6 +56,30 @@ export const ITEM_NAMES = [
   { es: 'Tempura', en: 'Tempura' },
   { es: 'Pollo a las hierbas', en: 'Herb chicken' },
   { es: 'Costillas BBQ', en: 'BBQ ribs' },
+  // Frutas
+  { es: 'Cereza', en: 'Cherry' },
+  { es: 'Fresa', en: 'Strawberry' },
+  { es: 'Manzana', en: 'Apple' },
+  { es: 'Plátanos', en: 'Bananas' },
+  { es: 'Sandía', en: 'Watermelon' },
+  // Sal
+  { es: 'Sal', en: 'Salt' },
+  { es: 'Salero', en: 'Salt shaker' },
+  { es: 'Pretzel', en: 'Pretzel' },
+  { es: 'Patatas fritas', en: 'Fries' },
+  { es: 'Palomitas', en: 'Popcorn' },
+  // Especiales con fruta y sal
+  { es: 'Manzana de caramelo', en: 'Candy apple' },
+  { es: 'Batido de fresa', en: 'Strawberry milkshake' },
+  { es: 'Banana split', en: 'Banana split' },
+  { es: 'Bacalao en salazón', en: 'Salted cod' },
+  { es: 'Pretzel con salchicha', en: 'Pretzel dog' },
+  { es: 'Fish and chips', en: 'Fish and chips' },
+  { es: 'Palomitas de caramelo', en: 'Caramel popcorn' },
+  { es: 'Gambas a la sal', en: 'Salt-baked shrimp' },
+  { es: 'Zumo verde', en: 'Green juice' },
+  { es: 'Pan de plátano', en: 'Banana bread' },
+  { es: 'Chuletón a la sal', en: 'Salted steak' },
 ];
 
 export const CATEGORY_NAMES = [
@@ -64,4 +88,6 @@ export const CATEGORY_NAMES = [
   { es: 'Pescados', en: 'Fish' },
   { es: 'Carnes', en: 'Meat' },
   { es: 'Especiales', en: 'Specials' },
+  { es: 'Frutas', en: 'Fruits' },
+  { es: 'Sal', en: 'Salt' },
 ];

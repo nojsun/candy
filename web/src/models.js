@@ -530,7 +530,180 @@ const BUILDERS = [
   (b) => composite(b, 'board', 10, 6, null, 'tempura'),              // 46 tempura
   (b) => composite(b, 'plate2v', 16, null, null, 'herbs'),           // 47 herb chicken
   (b) => composite(b, 'plate2v', 17, null, '#8a2b12', 'glaze'),      // 48 BBQ ribs
+  // ---- Fruits
+  (b) => { cherries(b); },                                           // 49 cherry
+  (b) => { strawberry(b, 0, 0, 1); },                                // 50 strawberry
+  (b) => { apple(b, C.red); },                                       // 51 apple
+  (b) => { bananas(b); },                                            // 52 bananas
+  (b) => { watermelon(b); },                                         // 53 watermelon
+  // ---- Salt
+  (b) => { saltPile(b); },                                           // 54 salt
+  (b) => { saltShaker(b); },                                         // 55 salt shaker
+  (b) => { pretzel(b, -0.45); pretzel(b, 0.45); },                   // 56 pretzel
+  (b) => { fries(b); },                                              // 57 fries
+  (b) => { popcorn(b, C.white, '#fff6c8'); },                        // 58 popcorn
+  // ---- Fruit and salt specials
+  (b) => { apple(b, '#c8102e', true); },                             // 59 candy apple
+  (b) => { shake(b, C.pinkL, true); },                               // 60 strawberry milkshake
+  (b) => { bananaSplit(b); },                                        // 61 banana split
+  (b) => composite(b, 'plate2', 11, 54, null, 'herbs'),              // 62 salted cod
+  (b) => composite(b, 'board', 56, 15, null, null),                  // 63 pretzel dog
+  (b) => composite(b, 'plate2', 11, 57, null, null),                 // 64 fish and chips
+  (b) => { popcorn(b, '#f2a433', '#ffd27a'); },                      // 65 caramel popcorn
+  (b) => composite(b, 'plate', 10, 54, null, null),                  // 66 salt-baked shrimp
+  (b) => { shake(b, '#7ed957', false); },                            // 67 green juice
+  (b) => { bananaBread(b); },                                        // 68 banana bread
+  (b) => composite(b, 'plate2v', 17, 54, null, 'herbs'),             // 69 salted steak
 ];
+
+// ---------------------------------------------------------------------------
+// Fruit and salt models
+
+function cherries(b) {
+  for (const [x, z] of [[-0.2, 0.05], [0.2, -0.05]]) {
+    b.add(SPH(16), C.cherry, [x, 0.25, z], [0, 0, 0], 0.5);
+    b.add(SPH(8), '#ff8a9a', [x - 0.08, 0.36, z + 0.12], [0, 0, 0], 0.1);
+  }
+  b.add(CYL(0.025, 0.025, 0.5, 6), C.greenD, [-0.1, 0.66, 0.02], [0, 0, -0.45]);
+  b.add(CYL(0.025, 0.025, 0.5, 6), C.greenD, [0.1, 0.66, -0.02], [0, 0, 0.45]);
+  b.add(SPH(8), C.leaf, [0.12, 0.9, 0], [0, 0.4, 0.5], [0.24, 0.04, 0.12]);
+}
+
+function strawberry(b, x, z, s) {
+  b.push([x, 0, z], 0, s);
+  b.add(CONE(0.42, 0.75, 14), C.red, [0, 0.42, 0], [PI, 0, 0]);
+  b.add(SPH(14), C.red, [0, 0.72, 0], [0, 0, 0], [0.84, 0.3, 0.84]);
+  const r = rng(5);
+  for (let i = 0; i < 12; i++) {
+    const a = i * 2.4, h = 0.3 + r() * 0.42, rad = 0.06 + (h - 0.08) * 0.48;
+    b.add(SPH(4), C.yellow, [Math.cos(a) * rad, h, Math.sin(a) * rad], [0, 0, 0], 0.045);
+  }
+  for (let i = 0; i < 5; i++) {
+    const a = i / 5 * PI * 2;
+    b.add(SPH(6), C.green, [Math.cos(a) * 0.2, 0.85, Math.sin(a) * 0.2], [0, -a, 0.2], [0.24, 0.04, 0.1]);
+  }
+  b.add(CYL(0.03, 0.03, 0.14, 6), C.greenD, [0, 0.92, 0]);
+  b.pop();
+}
+
+function apple(b, color, glazed = false) {
+  if (glazed) b.add(CYL(0.42, 0.45, 0.04, 20), '#a80f24', [0, 0.02, 0]);
+  b.add(SPH(18), color, [0, 0.4, 0], [0, 0, 0], [0.82, 0.74, 0.82]);
+  b.add(SPH(8), '#ff9a9a', [-0.18, 0.55, 0.22], [0, 0, 0], 0.12);
+  if (glazed) {
+    b.add(CYL(0.035, 0.035, 0.6, 8), C.wood, [0, 0.95, 0]);
+  } else {
+    b.add(CYL(0.03, 0.03, 0.2, 6), C.brown, [0, 0.8, 0], [0, 0, 0.2]);
+    b.add(SPH(8), C.leaf, [0.14, 0.82, 0], [0, 0.3, 0.4], [0.22, 0.04, 0.11]);
+  }
+}
+
+function bananas(b) {
+  for (let i = 0; i < 3; i++) {
+    b.push([0, 0.16 + i * 0.05, -0.25 + i * 0.25], 0, 1);
+    b.add(TOR(0.7, 0.14, PI * 0.75, 16), C.yellow, [0, 0, -0.55], [PI / 2, 0, PI * 0.125 + PI * 0.25], [1, 1, 0.8]);
+    b.pop();
+  }
+  b.add(CYL(0.07, 0.09, 0.22, 8), '#8a6a1c', [0.02, 0.3, 0.45], [PI / 2.5, 0, 0]);
+}
+
+function watermelon(b) {
+  b.add(SPH(24), C.greenD, [0, 0.55, -0.2], [0, 0, 0], [1.6, 1.0, 1.1]);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * PI * 2;
+    b.add(SPH(12), '#7fd86a', [0, 0.55, -0.2], [0, a, 0], [0.18, 1.03, 1.13]);
+  }
+  // A slice in front
+  b.add(CYL(0.5, 0.5, 0.16, 3), '#2c9a2b', [0, 0.08, 0.62], [0, PI / 2, 0]);
+  b.add(CYL(0.42, 0.42, 0.17, 3), '#ff4f6a', [0.03, 0.09, 0.62], [0, PI / 2, 0]);
+  for (let i = 0; i < 4; i++) b.add(SPH(4), C.black, [-0.15 + i * 0.1, 0.18, 0.55 + (i % 2) * 0.1], [0, 0, 0], 0.04);
+}
+
+function saltPile(b) {
+  b.add(CYL(0.48, 0.38, 0.14, 20), '#3aa0ff', [0, 0.07, 0]);
+  b.add(CYL(0.42, 0.42, 0.02, 20), '#bfe4ff', [0, 0.14, 0]);
+  b.add(DOME(), C.white, [0, 0.14, 0], [0, 0, 0], [0.62, 0.5, 0.62]);
+  const r = rng(54);
+  for (let i = 0; i < 7; i++) b.add(RBOX(0.12, 0.12, 0.12, 0.02), '#eef6ff', [(r() - 0.5) * 0.5, 0.2 + r() * 0.1, (r() - 0.5) * 0.5], [r(), r() * 3, r()]);
+}
+
+function saltShaker(b) {
+  b.add(CYL(0.28, 0.32, 0.6, 18), '#eaf6ff', [0, 0.3, 0]);
+  b.add(CYL(0.24, 0.27, 0.45, 18), C.white, [0, 0.27, 0]);
+  b.add(CYL(0.3, 0.3, 0.1, 18), '#b8c2cc', [0, 0.65, 0]);
+  b.add(DOME(), '#c9d3dc', [0, 0.7, 0], [0, 0, 0], [0.3, 0.2, 0.3]);
+  for (let i = 0; i < 3; i++) b.add(SPH(4), '#59636e', [-0.08 + i * 0.08, 0.89, 0], [0, 0, 0], 0.03);
+  b.add(RBOX(0.2, 0.2, 0.02, 0.01), '#3aa0ff', [0, 0.32, 0.31]);
+}
+
+function pretzel(b, x) {
+  b.push([x, 0.1, 0], 0, 1);
+  b.add(TOR(0.22, 0.08, PI * 2, 14), '#b8641d', [-0.15, 0, 0.05], [PI / 2, 0, 0]);
+  b.add(TOR(0.22, 0.08, PI * 2, 14), '#b8641d', [0.15, 0, 0.05], [PI / 2, 0, 0]);
+  b.add(CYL(0.08, 0.08, 0.6, 8), '#a3561a', [0, 0.04, -0.15], [0, 0, PI / 2]);
+  const r = rng(56 + x * 10);
+  for (let i = 0; i < 8; i++) b.add(RBOX(0.05, 0.05, 0.05, 0.01), C.white, [(r() - 0.5) * 0.7, 0.09, (r() - 0.5) * 0.5]);
+  b.pop();
+}
+
+function fries(b) {
+  b.add(RBOX(0.6, 0.5, 0.45, 0.05), C.red, [0, 0.25, -0.25]);
+  b.add(RBOX(0.3, 0.2, 0.02, 0.01), C.yellow, [0, 0.27, -0.01]);
+  const r = rng(57);
+  for (let i = 0; i < 14; i++) {
+    b.add(RBOX(0.07, 0.5, 0.07, 0.01), '#ffd23f', [(r() - 0.5) * 0.48, 0.55 + r() * 0.12, -0.25 + (r() - 0.5) * 0.3], [(r() - 0.5) * 0.4, 0, (r() - 0.5) * 0.4]);
+  }
+  b.add(CYL(0.18, 0.15, 0.1, 14), C.white, [0, 0.05, 0.4]);
+  b.add(CYL(0.15, 0.15, 0.02, 14), C.red, [0, 0.1, 0.4]);
+}
+
+function popcorn(b, puff, puffL) {
+  b.add(CYL(0.62, 0.46, 0.9, 16), C.white, [0, 0.45, 0]);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * PI * 2;
+    b.add(RBOX(0.2, 0.88, 0.04, 0.01), C.red, [Math.cos(a) * 0.55, 0.45, Math.sin(a) * 0.55], [0, -a + PI / 2, 0], [1, 1, 1]);
+  }
+  const r = rng(58);
+  for (let i = 0; i < 22; i++) {
+    const a = r() * PI * 2, rad = r() * 0.5;
+    b.add(SPH(6), i % 3 ? puff : puffL, [Math.cos(a) * rad, 0.92 + r() * 0.25 - rad * 0.2, Math.sin(a) * rad], [0, 0, 0], 0.16 + r() * 0.06);
+  }
+}
+
+function shake(b, color, strawberryTop) {
+  b.add(CYL(0.3, 0.22, 0.78, 18), color, [0, 0.39, 0]);
+  b.add(TOR(0.29, 0.035, PI * 2, 18), C.glass, [0, 0.79, 0], [PI / 2, 0, 0]);
+  b.add(RBOX(0.06, 0.5, 0.02, 0.01), '#ffffff', [-0.12, 0.42, 0.27], [0, 0, 0.1]);
+  if (strawberryTop) {
+    b.add(DOME(), C.white, [0, 0.84, 0], [0, 0, 0], [0.28, 0.22, 0.28]);
+    strawberry(b, 0.08, 0.05, 0.3);
+  } else {
+    b.add(CYL(0.2, 0.2, 0.03, 3), '#ffe23d', [0.22, 0.86, 0], [0, 0, PI / 2]);
+  }
+  b.add(CYL(0.03, 0.03, 0.7, 8), C.pink, [-0.1, 1.05, 0], [0, 0, 0.3]);
+}
+
+function bananaSplit(b) {
+  b.add(RBOX(1.6, 0.22, 0.7, 0.1), C.glass, [0, 0.11, 0]);
+  b.add(RBOX(1.5, 0.08, 0.6, 0.06), '#e7f7ff', [0, 0.2, 0]);
+  b.add(SPH(12), C.yellow, [0, 0.27, -0.2], [0, 0, 0], [1.4, 0.16, 0.18]);
+  b.add(SPH(12), C.yellow, [0, 0.27, 0.2], [0, 0, 0], [1.4, 0.16, 0.18]);
+  for (const [x, col] of [[-0.42, C.pinkL], [0, C.cream], [0.42, C.chocoL]]) {
+    b.add(SPH(14), col, [x, 0.42, 0], [0, 0, 0], 0.4);
+  }
+  b.add(SPH(10), C.cherry, [0, 0.66, 0], [0, 0, 0], 0.14);
+  b.add(CYL(0.015, 0.015, 0.16, 5), C.greenD, [0.03, 0.75, 0], [0, 0, -0.3]);
+}
+
+function bananaBread(b) {
+  woodBoard(b, 1.9, 0.9);
+  b.add(RBOX(1.5, 0.5, 0.65, 0.16), '#a8662a', [0, 0.37, 0]);
+  b.add(RBOX(1.42, 0.12, 0.58, 0.06), '#7a451a', [0, 0.63, 0]);
+  for (let i = 0; i < 4; i++) {
+    b.add(CYL(0.13, 0.13, 0.05, 14), '#fff3b0', [-0.48 + i * 0.32, 0.7, 0], [0, 0, 0]);
+  }
+}
+
 
 
 // ---------------------------------------------------------------------------

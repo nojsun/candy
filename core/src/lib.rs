@@ -22,7 +22,11 @@ pub const CAT_VEGGIE: u8 = 1;
 pub const CAT_FISH: u8 = 2;
 pub const CAT_MEAT: u8 = 3;
 pub const CAT_SPECIAL: u8 = 4;
-pub const CHAIN_CATS: u8 = 4;
+pub const CAT_FRUIT: u8 = 5;
+pub const CAT_SALT: u8 = 6;
+pub const CAT_COUNT: usize = 7;
+/// Categories that have a 5-tier ingredient chain.
+pub const CHAINS: [u8; 6] = [CAT_CANDY, CAT_VEGGIE, CAT_FISH, CAT_MEAT, CAT_FRUIT, CAT_SALT];
 pub const CHAIN_LEN: u8 = 5;
 
 #[derive(Clone, Copy, Debug)]
@@ -41,7 +45,7 @@ const fn k(cat: u8, tier: u8, w: u8, h: u8, next: i16) -> Kind {
 
 /// Item table. The web side keeps its names and models in the same order
 /// (web/src/items.js) and checks the count at start-up.
-pub const KINDS: [Kind; 49] = [
+pub const KINDS: [Kind; 70] = [
     // Candy: sugar -> candy -> lollipop -> popsicle -> cake
     k(CAT_CANDY, 1, 1, 1, 1),
     k(CAT_CANDY, 2, 1, 1, 2),
@@ -96,10 +100,34 @@ pub const KINDS: [Kind; 49] = [
     k(CAT_SPECIAL, 3, 1, 1, -1), // 46 tempura
     k(CAT_SPECIAL, 3, 1, 2, -1), // 47 herb chicken
     k(CAT_SPECIAL, 4, 1, 2, -1), // 48 BBQ ribs
+    // Fruits: cherry -> strawberry -> apple -> banana -> watermelon
+    k(CAT_FRUIT, 1, 1, 1, 50),
+    k(CAT_FRUIT, 2, 1, 1, 51),
+    k(CAT_FRUIT, 3, 1, 1, 52),
+    k(CAT_FRUIT, 4, 2, 1, 53),
+    k(CAT_FRUIT, 5, 2, 2, -1),
+    // Salt: salt -> salt shaker -> pretzel -> fries -> popcorn
+    k(CAT_SALT, 1, 1, 1, 55),
+    k(CAT_SALT, 2, 1, 1, 56),
+    k(CAT_SALT, 3, 2, 1, 57),
+    k(CAT_SALT, 4, 1, 2, 58),
+    k(CAT_SALT, 5, 2, 2, -1),
+    // Specials with fruit and salt
+    k(CAT_SPECIAL, 4, 1, 1, -1), // 59 candy apple
+    k(CAT_SPECIAL, 3, 1, 1, -1), // 60 strawberry milkshake
+    k(CAT_SPECIAL, 5, 2, 1, -1), // 61 banana split
+    k(CAT_SPECIAL, 3, 2, 1, -1), // 62 salted cod
+    k(CAT_SPECIAL, 4, 2, 1, -1), // 63 pretzel dog
+    k(CAT_SPECIAL, 5, 2, 1, -1), // 64 fish and chips
+    k(CAT_SPECIAL, 5, 2, 2, -1), // 65 caramel popcorn
+    k(CAT_SPECIAL, 2, 1, 1, -1), // 66 salt-baked shrimp
+    k(CAT_SPECIAL, 4, 1, 1, -1), // 67 green juice
+    k(CAT_SPECIAL, 5, 2, 1, -1), // 68 banana bread
+    k(CAT_SPECIAL, 4, 1, 2, -1), // 69 grilled steak
 ];
 
 /// Cross-category recipes: (a, b, result). Order of a and b does not matter.
-pub const COMBOS: [(u8, u8, u8); 29] = [
+pub const COMBOS: [(u8, u8, u8); 40] = [
     (12, 8, 20),  // grilled fish + salad = seafood plate
     (17, 8, 21),  // steak + salad = steak & salad
     (10, 7, 22),  // shrimp + tomato = shrimp cocktail
@@ -129,10 +157,26 @@ pub const COMBOS: [(u8, u8, u8); 29] = [
     (10, 6, 46),  // shrimp + carrot = tempura
     (16, 5, 47),  // drumstick + sprout = herb chicken
     (17, 0, 48),  // steak + sugar = BBQ ribs
+    (51, 1, 59),  // apple + candy = candy apple
+    (50, 0, 60),  // strawberry + sugar = strawberry milkshake
+    (52, 3, 61),  // banana + popsicle = banana split
+    (11, 54, 62), // fish + salt = salted cod
+    (56, 15, 63), // pretzel + sausage = pretzel dog
+    (57, 11, 64), // fries + fish = fish and chips
+    (58, 1, 65),  // popcorn + candy = caramel popcorn
+    (10, 54, 66), // shrimp + salt = salt-baked shrimp
+    (51, 6, 67),  // apple + carrot = green juice
+    (52, 0, 68),  // banana + sugar = banana bread
+    (17, 54, 69), // steak + salt = grilled steak
 ];
 
 pub fn chain_kind(cat: u8, tier: u8) -> u8 {
-    cat * CHAIN_LEN + tier - 1
+    let start = match cat {
+        CAT_FRUIT => 49,
+        CAT_SALT => 54,
+        c => c * CHAIN_LEN,
+    };
+    start + tier - 1
 }
 
 pub fn value(kind: u8) -> i32 {
@@ -558,12 +602,30 @@ impl Game {
         }
     }
 
+    /// Chains in play: fruit joins on day 2, salt on day 3.
+    fn open_chains(&self) -> usize {
+        4 + (self.day >= 2) as usize + (self.day >= 3) as usize
+    }
+
+    /// Whether every base ingredient of `kind` is in play yet.
+    fn kind_open(&self, kind: u8, depth: u8) -> bool {
+        let kd = KINDS[kind as usize];
+        if kd.cat != CAT_SPECIAL {
+            return CHAINS[..self.open_chains()].contains(&kd.cat);
+        }
+        depth < 3
+            && COMBOS
+                .iter()
+                .find(|c| c.2 == kind)
+                .map_or(false, |&(a, b, _)| self.kind_open(a, depth + 1) && self.kind_open(b, depth + 1))
+    }
+
     fn random_order(&mut self, max_tier: u8) -> i16 {
         if self.day >= 2 && self.chance(14 + 4 * self.day.min(5) as u32) {
             let mut pool = [0u8; COMBOS.len()];
             let mut n = 0;
             for &(_, _, r) in COMBOS.iter() {
-                if KINDS[r as usize].tier <= max_tier {
+                if KINDS[r as usize].tier <= max_tier && self.kind_open(r, 0) {
                     pool[n] = r;
                     n += 1;
                 }
@@ -572,7 +634,7 @@ impl Game {
                 return pool[self.range(n as u32) as usize] as i16;
             }
         }
-        let cat = self.range(CHAIN_CATS as u32) as u8;
+        let cat = CHAINS[self.range(self.open_chains() as u32) as usize];
         // Lower tiers are more common.
         let span = (max_tier - 1) as u32; // tiers 2..=max_tier
         let r = self.range(span * (span + 1) / 2);
@@ -622,9 +684,9 @@ impl Game {
     }
 
     /// Tier-1 "units" of each chain an ordered dish takes to make.
-    fn add_need(kind: u8, need: &mut [i32; 4], depth: u8) {
+    fn add_need(kind: u8, need: &mut [i32; CAT_COUNT], depth: u8) {
         let kd = KINDS[kind as usize];
-        if kd.cat < CHAIN_CATS {
+        if kd.cat != CAT_SPECIAL {
             need[kd.cat as usize] += 1 << (kd.tier - 1);
         } else if depth < 3 {
             if let Some(&(a, b, _)) = COMBOS.iter().find(|c| c.2 == kind) {
@@ -636,7 +698,7 @@ impl Game {
 
     pub fn spawn_ingredient(&mut self) -> i32 {
         // What do open orders still need, minus what is already on the board?
-        let mut need = [0i32; 4];
+        let mut need = [0i32; CAT_COUNT];
         for c in self.customers {
             if c.active {
                 for i in 0..2 {
@@ -649,7 +711,7 @@ impl Game {
         let mut deficit = need;
         for it in &self.items {
             let kd = KINDS[it.kind as usize];
-            if kd.cat < CHAIN_CATS {
+            if kd.cat != CAT_SPECIAL {
                 deficit[kd.cat as usize] -= 1 << (kd.tier - 1);
             }
         }
@@ -680,7 +742,7 @@ impl Game {
             }
             pick as u8
         } else {
-            self.range(CHAIN_CATS as u32) as u8
+            CHAINS[self.range(self.open_chains() as u32) as usize]
         };
         let tier = if self.chance(22) { 2 } else { 1 };
         let mut kind = chain_kind(cat, tier);
@@ -868,6 +930,14 @@ mod tests {
             }
         }
         assert_eq!(chain_kind(CAT_MEAT, 5), 19);
+        assert_eq!(chain_kind(CAT_FRUIT, 1), 49);
+        assert_eq!(chain_kind(CAT_SALT, 5), 58);
+        for &c in CHAINS.iter() {
+            for t in 1..5 {
+                assert_eq!(KINDS[chain_kind(c, t) as usize].next, chain_kind(c, t + 1) as i16);
+                assert_eq!(KINDS[chain_kind(c, t) as usize].cat, c);
+            }
+        }
     }
 
     #[test]
