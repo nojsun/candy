@@ -866,7 +866,7 @@ impl Game {
         if crowded && short == 0 {
             return 0;
         }
-        let cat = if short > 0 && (crowded || self.chance(80)) {
+        let cat = if short > 0 && (crowded || self.chance(92)) {
             // Weighted by how much is missing.
             let mut r = self.range(short as u32) as i32;
             let mut pick = 0;
@@ -879,7 +879,7 @@ impl Game {
                 r -= d;
             }
             pick as u8
-        } else if wanted > 0 && self.chance(40) {
+        } else if wanted > 0 && self.chance(75) {
             let mut r = self.range(wanted as u32) as i32;
             let mut pick = 0;
             for (c, d) in need.iter().enumerate() {
