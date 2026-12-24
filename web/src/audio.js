@@ -1,7 +1,7 @@
 // Tiny synthesised sound effects (no audio files).
 
 let ctx = null;
-let muted = localStorage.getItem('gm_mute') === '1';
+let muted = localStorage.getItem('gm_mute') !== '0'; // sound starts off until turned on
 
 export function isMuted() { return muted; }
 export function setMuted(m) { muted = m; localStorage.setItem('gm_mute', m ? '1' : '0'); }

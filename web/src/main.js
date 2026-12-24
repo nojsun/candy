@@ -1271,6 +1271,7 @@ function applyTexts() {
   $('m-lang').textContent = getLang() === 'es' ? 'English' : 'Español';
   $('sound').textContent = isMuted() ? '🔇' : '🔊';
   $('p-sound').textContent = (isMuted() ? '🔇 ' : '🔊 ') + t('sound');
+  $('m-sound').textContent = (isMuted() ? '🔇 ' : '🔊 ') + t(isMuted() ? 'soundOff' : 'soundOn');
   $('p-lang').textContent = getLang() === 'es' ? 'English' : 'Español';
   const vt = (voicesEnabled() ? '🗣️ ' : '🤐 ') + t(voicesEnabled() ? 'voicesOn' : 'voicesOff');
   $('p-voices').textContent = vt;
@@ -1304,6 +1305,7 @@ on('sound', () => { setMuted(!isMuted()); applyTexts(); });
 on('pause-btn', () => { if (mode === 'play') setMode('pause'); else if (mode === 'tutorial') setMode('menu'); });
 on('p-resume', () => setMode('play'));
 on('p-sound', () => { setMuted(!isMuted()); applyTexts(); });
+on('m-sound', () => { setMuted(!isMuted()); unlockAudio(); applyTexts(); });
 on('p-lang', toggleLang);
 const toggleVoices = () => { setVoices(!voicesEnabled()); unlockAudio(); applyTexts(); };
 on('p-voices', toggleVoices);
