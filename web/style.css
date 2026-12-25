@@ -236,3 +236,22 @@ body:not(.ready) .overlay { display: none; }
 .card .st button { margin: 2px 0 0; padding: 6px 10px; font-size: 14px; min-width: 70px; }
 .card .st button:disabled { opacity: .45; }
 body:not([data-mode="play"]) #store-btn { opacity: .4; pointer-events: none; }
+
+/* Narrow bubbles (4-5 seats on a phone), delivery bubble, decor menu ------ */
+.bubble.narrow .wants { flex-direction: column; }
+.bubble.delivery { border: 3px solid #ff8a1f; }
+.bubble.delivery::before { content: '🛵'; position: absolute; left: -10px; top: -12px; font-size: 20px; }
+.st.wide { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; text-align: left; padding: 8px 10px; gap: 8px; }
+.st.wide .ic { font-size: 30px; }
+.st.wide div { flex: 1; }
+.st.wide p { margin: 0; font-size: 11.5px; color: #6e679a; }
+#decor-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+.th { background: #f4f6ff; border-radius: 14px; padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.th.on { outline: 3px solid #ff4f8b; }
+.th .sw { display: flex; height: 34px; width: 100%; border-radius: 10px; overflow: hidden; }
+.th .sw i { flex: 1; }
+.th span { font-weight: 600; font-size: 14px; }
+.card .th button { margin: 0; padding: 6px 10px; font-size: 13px; min-width: 80px; }
+.card .th button:disabled { opacity: .5; }
+#shop-decor { margin: 0 auto 8px; display: block; }
+.bubble.beside::after { left: -9px; right: auto; bottom: auto; top: 50%; margin: -9px 0 0; border: 9px solid transparent; border-right-color: #fff; border-left: 0; }

@@ -2,6 +2,11 @@
 
 const STR = {
   es: {
+    decorBtn: '🎨 Decorar', decorTitle: 'Decora tu cafetería', decorSub: 'Los estilos comprados son tuyos para siempre',
+    decorMenu: 'Compra estilos durante una partida', decorFree: 'Todo gratis en el modo libre', use: 'Usar', inUse: 'En uso',
+    th0: 'Cafetería', th1: 'Medieval', th2: 'Art nouveau', th3: 'Art déco', th4: 'Estampado animal', th5: 'Solarpunk', th6: 'Cyberpunk',
+    delivery: 'Reparto a domicilio', deliveryTip: 'Pide 3 platos de lo más difíciles, espera muchísimo y paga +50%',
+    unlock: 'Desbloquear', callRider: 'Llamar', riderWaiting: 'Esperando su pedido', riderMissed: 'El repartidor se fue sin el pedido',
     soundOn: 'Sonido: sí', soundOff: 'Sonido: no',
     store: 'Tienda', storeSub: 'El precio sube con cada compra del día: 1, 1, 2, 3, 5, 8… (máx. 512)', storeFree: 'Gratis en el modo libre', free: 'Gratis', noRoom: 'No hay sitio en el tablero',
     sandbox: 'Modo libre', sandboxTip: 'Todo desbloqueado, 5 clientes y sin perder corazones',
@@ -41,6 +46,11 @@ const STR = {
     lang: 'EN',
   },
   en: {
+    decorBtn: '🎨 Decorate', decorTitle: 'Decorate your café', decorSub: 'Styles you buy are yours forever',
+    decorMenu: 'Buy styles during a game', decorFree: 'All free in sandbox', use: 'Use', inUse: 'In use',
+    th0: 'Café', th1: 'Medieval', th2: 'Art nouveau', th3: 'Art deco', th4: 'Animal print', th5: 'Solarpunk', th6: 'Cyberpunk',
+    delivery: 'Delivery', deliveryTip: 'Orders 3 of the hardest dishes, waits a very long time, pays +50%',
+    unlock: 'Unlock', callRider: 'Call', riderWaiting: 'Waiting for the order', riderMissed: 'The rider left without the order',
     soundOn: 'Sound: on', soundOff: 'Sound: off',
     store: 'Store', storeSub: 'Each buy today costs more: 1, 1, 2, 3, 5, 8… (max 512)', storeFree: 'Free in sandbox', free: 'Free', noRoom: 'No room on the board',
     sandbox: 'Sandbox', sandboxTip: 'Everything unlocked, 5 customers, no hearts lost',

@@ -13,6 +13,14 @@ pub const COLS: i32 = 6;
 pub const ROWS: i32 = 8;
 pub const CELLS: usize = (COLS * ROWS) as usize;
 pub const MAX_CUSTOMERS: usize = 5;
+/// Slot 5 is the delivery rider, called from the store (not a seat).
+pub const DELIVERY_SLOT: usize = 5;
+pub const SLOTS: usize = 6;
+pub const DELIVERY_LOOK: u8 = 8;
+pub const DELIVERY_UNLOCK: i32 = 500;
+pub const DELIVERY_CALL: i32 = 60;
+/// Ints per customer in the state buffer.
+pub const CUST_STRIDE: usize = 10;
 
 // --- Upgrades bought in the shop between days ---------------------------------
 /// Levels 2 and 4 add a seat (3 -> 5); levels 1, 3 and 5 bring customers sooner.
@@ -269,8 +277,8 @@ pub struct Item {
 pub struct Customer {
     pub active: bool,
     pub look: u8,
-    pub wants: [i16; 2],
-    pub done: [bool; 2],
+    pub wants: [i16; 3],
+    pub done: [bool; 3],
     pub patience: i32,
     pub patience_max: i32,
 }
@@ -297,8 +305,9 @@ pub struct Game {
     /// Ingredients bought in the store today (sets the price).
     pub bought_today: u32,
     spawn_timer: i32,
-    pub customers: [Customer; MAX_CUSTOMERS],
-    arrive_timer: [i32; MAX_CUSTOMERS],
+    pub customers: [Customer; SLOTS],
+    arrive_timer: [i32; SLOTS],
+    pub delivery_unlocked: bool,
     full_cooldown: i32,
     pub events: Vec<i32>,
     state: Vec<i32>,
@@ -306,7 +315,7 @@ pub struct Game {
 
 pub const ST_ITEMS: usize = 16;
 pub const ST_CUSTOMERS: usize = ST_ITEMS + CELLS * 4;
-pub const ST_LEN: usize = ST_CUSTOMERS + MAX_CUSTOMERS * 8;
+pub const ST_LEN: usize = ST_CUSTOMERS + SLOTS * CUST_STRIDE;
 
 impl Game {
     pub fn new(seed: u32, tutorial: bool) -> Game {
@@ -335,8 +344,9 @@ impl Game {
             ups: [0; UP_COUNT],
             bought_today: 0,
             spawn_timer: 0,
-            customers: [Customer::default(); MAX_CUSTOMERS],
-            arrive_timer: [1500, 9000, 16000, 4000, 12000],
+            customers: [Customer::default(); SLOTS],
+            delivery_unlocked: false,
+            arrive_timer: [1500, 9000, 16000, 4000, 12000, i32::MAX],
             full_cooldown: 0,
             events: Vec::with_capacity(64),
             state: vec![0; ST_LEN],
@@ -346,6 +356,7 @@ impl Game {
                 g.ups[u] = costs.len() as u8;
             }
             g.hearts = g.max_hearts();
+            g.delivery_unlocked = true;
         }
         g.goal = g.day_goal();
         if tutorial {
@@ -371,12 +382,12 @@ impl Game {
         self.customers[0] = Customer {
             active: true,
             look: 2,
-            wants: [1, 2],
-            done: [false, false],
+            wants: [1, 2, -1],
+            done: [false, false, true],
             patience: 90_000,
             patience_max: 90_000,
         };
-        self.arrive_timer = [i32::MAX; MAX_CUSTOMERS];
+        self.arrive_timer = [i32::MAX; SLOTS];
     }
 
     // --- random ------------------------------------------------------------
@@ -493,6 +504,65 @@ impl Game {
         self.ev(EV_SPAWN, id, kind as i32, 0);
         id
     }
+    // --- delivery ---------------------------------------------------------------
+    /// Unlock delivery in the store: 0 ok, -1 not enough coins, -2 already.
+    pub fn unlock_delivery(&mut self) -> i32 {
+        if self.delivery_unlocked {
+            return -2;
+        }
+        let cost = if self.sandbox { 0 } else { DELIVERY_UNLOCK };
+        if self.coins < cost {
+            return -1;
+        }
+        self.coins -= cost;
+        self.delivery_unlocked = true;
+        0
+    }
+    /// Call a delivery rider who orders three top-tier dishes and waits about
+    /// as long as three customers would: 0 ok, -1 coins, -2 locked, -3 busy.
+    pub fn call_delivery(&mut self) -> i32 {
+        if !self.delivery_unlocked || self.tutorial || self.game_over {
+            return -2;
+        }
+        if self.customers[DELIVERY_SLOT].active {
+            return -3;
+        }
+        let cost = if self.sandbox { 0 } else { DELIVERY_CALL };
+        if self.coins < cost {
+            return -1;
+        }
+        // The most complex dishes that can be made right now.
+        let mut pool = [0u8; KINDS.len()];
+        let mut n = 0;
+        for k in 0..KINDS.len() as u8 {
+            if KINDS[k as usize].tier == 5 && self.kind_open(k, 0) {
+                pool[n] = k;
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return -2;
+        }
+        self.coins -= cost;
+        let mut wants = [-1i16; 3];
+        for w in wants.iter_mut() {
+            *w = pool[self.range(n as u32) as usize] as i16;
+        }
+        let mut patience = 3 * (60_000 + 9_000 * 5) * 95 / 100;
+        let scale = (100 - (self.day - 1) * 5).max(60);
+        patience = patience * scale / 100 * (100 + 8 * self.ups[UP_PATIENCE] as i32) / 100;
+        self.customers[DELIVERY_SLOT] = Customer {
+            active: true,
+            look: DELIVERY_LOOK,
+            wants,
+            done: [false; 3],
+            patience,
+            patience_max: patience,
+        };
+        self.ev(EV_ARRIVE, DELIVERY_SLOT as i32, 0, 0);
+        0
+    }
+
     pub fn close_shop(&mut self) {
         self.shop = false;
     }
@@ -645,7 +715,7 @@ impl Game {
     }
 
     pub fn serve(&mut self, id: i32, slot: usize) -> i32 {
-        if self.game_over || self.shop || slot >= MAX_CUSTOMERS {
+        if self.game_over || self.shop || slot >= SLOTS {
             return -FAIL_BLOCKED;
         }
         let Some(it) = self.item(id) else { return -FAIL_BLOCKED };
@@ -653,7 +723,7 @@ impl Game {
         if !c.active {
             return self.fail(FAIL_NOT_WANTED, id);
         }
-        let Some(i) = (0..2).find(|&i| c.wants[i] == it.kind as i16 && !c.done[i]) else {
+        let Some(i) = (0..3).find(|&i| c.wants[i] == it.kind as i16 && !c.done[i]) else {
             // Wrong dish: the customer gets annoyed and loses patience.
             let lost = if self.tutorial { 0 } else { (c.patience_max * WRONG_PENALTY_PCT / 100).max(4000) };
             self.customers[slot].patience = (c.patience - lost).max(1);
@@ -664,7 +734,7 @@ impl Game {
         self.customers[slot].done[i] = true;
         self.ev(EV_SERVE, id, slot as i32, it.kind as i32);
         let c = self.customers[slot];
-        let complete = (0..2).all(|i| c.wants[i] < 0 || c.done[i]);
+        let complete = (0..3).all(|i| c.wants[i] < 0 || c.done[i]);
         if complete {
             let mut pay = 0;
             for w in c.wants {
@@ -676,10 +746,13 @@ impl Game {
             let tip = pay * c.patience.max(0) / c.patience_max.max(1) / 2;
             pay += tip;
             pay = pay * (100 + 10 * self.ups[UP_TIPS] as i32) / 100;
+            if slot == DELIVERY_SLOT {
+                pay = pay * 3 / 2; // delivery bonus
+            }
             self.coins += pay;
             self.earned += pay;
             self.customers[slot].active = false;
-            self.arrive_timer[slot] = self.arrival_gap(2500);
+            self.arrive_timer[slot] = if slot == DELIVERY_SLOT { i32::MAX } else { self.arrival_gap(2500) };
             self.ev(EV_LEAVE, slot as i32, 1, pay);
             if !self.tutorial {
                 self.served_today += 1;
@@ -713,15 +786,16 @@ impl Game {
             self.full_cooldown -= dt;
         }
         let max = self.max_customers();
-        for slot in 0..MAX_CUSTOMERS {
+        for slot in 0..SLOTS {
             if self.customers[slot].active {
                 self.customers[slot].patience -= dt;
                 if self.customers[slot].patience <= 0 {
                     self.customers[slot].active = false;
-                    self.arrive_timer[slot] = self.arrival_gap(3000);
+                    self.arrive_timer[slot] = if slot == DELIVERY_SLOT { i32::MAX } else { self.arrival_gap(3000) };
                     self.ev(EV_LEAVE, slot as i32, 0, 0);
-                    if self.sandbox {
-                        continue; // no hearts to lose in sandbox
+                    // A missed delivery costs only its fee; sandbox has no hearts to lose.
+                    if self.sandbox || slot == DELIVERY_SLOT {
+                        continue;
                     }
                     self.hearts -= 1;
                     self.ev(EV_HEART, self.hearts, 0, 0);
@@ -819,8 +893,8 @@ impl Game {
         self.customers[slot] = Customer {
             active: true,
             look,
-            wants: [a, b],
-            done: [false, b < 0],
+            wants: [a, b, -1],
+            done: [false, b < 0, true],
             patience,
             patience_max: patience,
         };
@@ -845,7 +919,7 @@ impl Game {
         let mut need = [0i32; CAT_COUNT];
         for c in self.customers {
             if c.active {
-                for i in 0..2 {
+                for i in 0..3 {
                     if c.wants[i] >= 0 && !c.done[i] {
                         Self::add_need(c.wants[i] as u8, &mut need, 0);
                     }
@@ -930,6 +1004,8 @@ impl Game {
         let spawn = self.spawn_timer * 1000 / self.spawn_interval().max(1);
         let maxc = self.max_customers() as i32;
         let max_hearts = self.max_hearts();
+        // 0 locked, 1 unlocked and free to call, 2 a rider is waiting.
+        let delivery = if self.customers[DELIVERY_SLOT].active { 2 } else { self.delivery_unlocked as i32 };
         let s = &mut self.state;
         s.iter_mut().for_each(|v| *v = 0);
         s[0] = self.coins;
@@ -947,6 +1023,7 @@ impl Game {
         s[12] = self.shop as i32;
         s[13] = max_hearts;
         s[14] = self.earned;
+        s[15] = delivery;
         for (i, it) in self.items.iter().enumerate() {
             let o = ST_ITEMS + i * 4;
             s[o] = it.id;
@@ -955,15 +1032,15 @@ impl Game {
             s[o + 3] = it.y;
         }
         for (i, c) in self.customers.iter().enumerate() {
-            let o = ST_CUSTOMERS + i * 8;
+            let o = ST_CUSTOMERS + i * CUST_STRIDE;
             s[o] = c.active as i32;
             s[o + 1] = c.look as i32;
-            s[o + 2] = c.wants[0] as i32;
-            s[o + 3] = c.wants[1] as i32;
-            s[o + 4] = c.done[0] as i32;
-            s[o + 5] = c.done[1] as i32;
-            s[o + 6] = c.patience.max(0);
-            s[o + 7] = c.patience_max;
+            for j in 0..3 {
+                s[o + 2 + j] = c.wants[j] as i32;
+                s[o + 5 + j] = c.done[j] as i32;
+            }
+            s[o + 8] = c.patience.max(0);
+            s[o + 9] = c.patience_max;
         }
         &self.state
     }
@@ -1021,6 +1098,19 @@ pub extern "C" fn gm_store_buy(cat: i32) -> i32 {
 #[no_mangle]
 pub extern "C" fn gm_open_chains() -> i32 {
     game().open_chains() as i32
+}
+#[no_mangle]
+pub extern "C" fn gm_unlock_delivery() -> i32 {
+    game().unlock_delivery()
+}
+#[no_mangle]
+pub extern "C" fn gm_call_delivery() -> i32 {
+    game().call_delivery()
+}
+#[no_mangle]
+pub extern "C" fn gm_delivery_prices() -> i32 {
+    let g = game();
+    if g.sandbox { 0 } else { DELIVERY_UNLOCK | (DELIVERY_CALL << 16) }
 }
 #[no_mangle]
 pub extern "C" fn gm_close_shop() {
@@ -1218,7 +1308,7 @@ mod tests {
     #[test]
     fn wrong_dish_costs_patience() {
         let mut g = Game::new(5, false);
-        g.customers[0] = Customer { active: true, look: 0, wants: [4, -1], done: [false, true], patience: 60_000, patience_max: 60_000 };
+        g.customers[0] = Customer { active: true, look: 0, wants: [4, -1, -1], done: [false, true, true], patience: 60_000, patience_max: 60_000 };
         let id = g.items[0].id;
         assert!(g.serve(id, 0) < 0);
         assert_eq!(g.customers[0].patience, 48_000);
@@ -1288,6 +1378,23 @@ mod fuzz {
         assert_eq!(s.open_chains(), CHAINS.len());
         for _ in 0..3000 { s.tick(200); }
         assert!(!s.game_over, "sandbox never ends");
+        // Delivery: unlock, call, three top-tier dishes, long wait, no heart lost.
+        let mut d = Game::new(55, false);
+        d.coins = 1000;
+        assert_eq!(d.call_delivery(), -2, "locked");
+        assert_eq!(d.unlock_delivery(), 0);
+        assert_eq!(d.call_delivery(), 0);
+        assert_eq!(d.call_delivery(), -3, "one at a time");
+        assert_eq!(d.coins, 1000 - DELIVERY_UNLOCK - DELIVERY_CALL);
+        let r = d.customers[DELIVERY_SLOT];
+        assert!(r.wants.iter().all(|&w| w >= 0 && KINDS[w as usize].tier == 5));
+        assert!(r.patience > 250_000, "{}", r.patience);
+        let hearts = d.hearts;
+        for c in d.customers.iter_mut().take(MAX_CUSTOMERS) { c.active = false; }
+        d.arrive_timer = [i32::MAX; SLOTS];
+        for _ in 0..4000 { d.tick(100); }
+        assert!(!d.customers[DELIVERY_SLOT].active);
+        assert_eq!(d.hearts, hearts, "missed delivery costs no heart");
         // A crowded board slows spawns down.
         let mut c = Game::new(31, false);
         let calm = c.spawn_interval();
@@ -1319,7 +1426,8 @@ mod fuzz {
                     match next() % 5 {
                         0 | 1 => { g.merge(a, b); }
                         2 => { g.move_item(a, (next() % 6) as i32, (next() % 8) as i32); }
-                        3 => { g.serve(a, (next() % 6) as usize); }
+                        3 => { g.serve(a, (next() % 7) as usize); }
+                        4 if next() % 50 == 0 => { g.coins += 600; g.unlock_delivery(); g.call_delivery(); }
                         _ => { if next() % 4 == 0 { g.trash(a); } }
                     }
                 }
@@ -1353,4 +1461,15 @@ pub extern "C" fn gm_end_day() {
     g.shop = !g.sandbox;
     g.bought_today = 0;
     g.ev(EV_DAY, g.day, g.hearts, 0);
+}
+
+/// Spend coins on something the web side sells (decor): 1 if paid.
+#[no_mangle]
+pub extern "C" fn gm_spend(n: i32) -> i32 {
+    let g = game();
+    if n < 0 || g.coins < n {
+        return 0;
+    }
+    g.coins -= n;
+    1
 }

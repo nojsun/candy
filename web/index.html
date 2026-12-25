@@ -40,6 +40,7 @@
       <button id="m-tut" data-t="tutorial"></button>
       <button id="m-book" data-t="recipes"></button>
       <button id="m-lang">English</button>
+      <button id="m-decor" data-t="decorBtn"></button>
       <button id="m-sound"></button>
       <button id="m-voices"></button>
     </div>
@@ -54,6 +55,7 @@
     <div class="row">
       <button id="p-restart" data-t="restart"></button>
       <button id="p-menu" data-t="menu"></button>
+      <button id="p-decor" data-t="decorBtn"></button>
     </div>
     <div class="row">
       <button id="p-sound"></button>
@@ -69,6 +71,7 @@
     <h2 id="shop-title"></h2>
     <p class="shop-sub"><span data-t="shopSub"></span> · 🪙 <b id="shop-coins">0</b></p>
     <div id="shop-list"></div>
+    <button id="shop-decor" data-t="decorBtn"></button>
     <button class="big" id="shop-go"></button>
   </div>
 </section>
@@ -105,6 +108,15 @@
     <p class="shop-sub"><span id="store-sub"></span> · 🪙 <b id="store-coins">0</b></p>
     <div id="store-list"></div>
     <button class="big" id="store-close" data-t="close"></button>
+  </div>
+</section>
+
+<section id="decor" class="overlay hidden">
+  <div class="card shop">
+    <h2 data-t="decorTitle"></h2>
+    <p class="shop-sub"><span id="decor-sub"></span> · 🪙 <b id="decor-coins">0</b></p>
+    <div id="decor-list"></div>
+    <button class="big" id="decor-close" data-t="close"></button>
   </div>
 </section>
 

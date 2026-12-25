@@ -5,12 +5,16 @@ import * as THREE from 'three';
 import {
   buildItemGeometries, buildCustomerGeometry, buildBoardGeometry,
   buildStoolGeometry, buildTrashGeometry, CUSTOMER_LOOKS, buildDecorGeometry, floorTexture,
+  buildRiderGeometry, THEMES,
 } from './models.js';
 import { ITEM_NAMES, CATEGORY_NAMES } from './items.js';
 import { t, getLang, setLang } from './i18n.js';
 import { sfx, unlockAudio, isMuted, setMuted, playMad, voicesEnabled, setVoices } from './audio.js';
 
-const COLS = 6, ROWS = 8, MAXC = 5;
+const COLS = 6, ROWS = 8, MAXC = 6; // 5 seats + the delivery rider
+const DELIVERY = 5, DELIVERY_LOOK = 8;
+// Per customer in the state buffer: active, look, 3 wants, 3 done, patience, max.
+const CS = 10, CW = 2, CD = 5, CP = 8, CPM = 9;
 const ST_ITEMS = 16, ST_CUST = ST_ITEMS + COLS * ROWS * 4;
 const EV = { SPAWN: 1, MERGE: 2, MOVE: 3, TRASH: 4, SERVE: 5, ARRIVE: 6, LEAVE: 7, HEART: 8, DAY: 9, OVER: 10, FULL: 11, FAIL: 12, WRONG: 13 };
 const $ = (id) => document.getElementById(id);
@@ -80,14 +84,29 @@ sun.shadow.bias = -0.0015;
 sun.shadow.radius = 4;
 scene.add(sun);
 
-// Cafeteria floor: tiled, warm.
-{
-  const tex = new THREE.CanvasTexture(floorTexture());
+// Decor theme (cosmetic, kept on this device). 0 is the default café.
+const ownedThemes = new Set(JSON.parse(localStorage.getItem('gm_themes') || '[0]'));
+ownedThemes.add(0);
+let THEME = +(localStorage.getItem('gm_theme') || 0);
+if (!ownedThemes.has(THEME) || !THEMES[THEME]) THEME = 0;
+function makeFloorTex() {
+  const tex = new THREE.CanvasTexture(floorTexture(THEME));
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(30, 30);
   tex.anisotropy = 4;
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshLambertMaterial({ map: tex }));
+  return tex;
+}
+let groundMat;
+// Cafeteria floor: tiled, warm.
+{
+  const tex = makeFloorTex();
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(30, 30);
+  tex.anisotropy = 4;
+  groundMat = new THREE.MeshLambertMaterial({ map: tex });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.21;
   ground.receiveShadow = true;
@@ -97,24 +116,39 @@ scene.add(sun);
 const foodMat = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 38, specular: 0x2a2a2a });
 const sceneryMat = new THREE.MeshLambertMaterial({ vertexColors: true });
 
-const board = new THREE.Mesh(buildBoardGeometry(COLS, ROWS), sceneryMat);
+const board = new THREE.Mesh(buildBoardGeometry(COLS, ROWS, THEME), sceneryMat);
 board.receiveShadow = true;
 board.castShadow = true;
 scene.add(board);
 
 const ITEM_GEOS = buildItemGeometries(KINDS);
-const decor = { portrait: null, landscape: null };
+const decor = {};
 function decorFor(p) {
-  const key = p ? 'portrait' : 'landscape';
+  const key = (p ? 'portrait' : 'landscape') + THEME;
   if (!decor[key]) {
-    decor[key] = new THREE.Mesh(buildDecorGeometry(p), sceneryMat);
+    decor[key] = new THREE.Mesh(buildDecorGeometry(p, THEME), sceneryMat);
     decor[key].castShadow = decor[key].receiveShadow = true;
     scene.add(decor[key]);
   }
   for (const k in decor) if (decor[k]) decor[k].visible = k === key;
 }
+function setTheme(i) {
+  if (!THEMES[i] || i === THEME) return;
+  THEME = i;
+  localStorage.setItem('gm_theme', String(i));
+  board.geometry.dispose();
+  board.geometry = buildBoardGeometry(COLS, ROWS, THEME);
+  groundMat.map.dispose();
+  groundMat.map = makeFloorTex();
+  groundMat.needsUpdate = true;
+  document.body.dataset.theme = THEMES[i].id;
+  decorFor(portrait);
+  renderer.shadowMap.needsUpdate = true;
+}
+document.body.dataset.theme = THEMES[THEME].id;
 const CUST_GEOS = Array.from({ length: CUSTOMER_LOOKS }, (_, i) => buildCustomerGeometry(i));
-const STOOL_COLORS = ['#ff8fc7', '#ffd166', '#8fd3ff', '#9be58b', '#c9a7ff'];
+const RIDER_GEO = buildRiderGeometry();
+const STOOL_COLORS = ['#ff8fc7', '#ffd166', '#8fd3ff', '#9be58b', '#c9a7ff', '#ffffff'];
 
 const trashGeo = buildTrashGeometry();
 const trash = new THREE.Group();
@@ -256,8 +290,9 @@ for (let i = 0; i < MAXC; i++) {
 let portrait = true;
 let HUD_BOTTOM = 60;
 let SEATS = 3; // seats in use (3, or up to 5 with upgrades)
-// With 4-5 seats on a phone the order bubbles sit in two staggered rows.
-const twoRows = () => portrait && SEATS > 3;
+// With 4-5 seats on a phone each order bubble stacks its dishes in a column,
+// so every bubble still sits right above its own customer.
+const narrow = () => portrait && SEATS > 3;
 function seatSpots(n) {
   if (n <= 3) return [-1, 0, 1].map((k) => k * 2.1);
   if (n === 4) return [-2.4, -0.8, 0.8, 2.4];
@@ -286,6 +321,8 @@ function layout() {
     pts.push([-6.6, 3.9, -3.1], [-6.4, 0, 3.4], [6.0, 0, -4.4], [6.0, 0, 4.4], [-3.4, 0, 4.4], [3.4, 0, -4.4]);
     if (SEATS > 3) pts.push([-8.4, 3.2, 0]); // room for the second bubble column
   }
+  if (portrait) cust[DELIVERY].home.set(-2.0, 0, 5.45);
+  else cust[DELIVERY].home.set(5.3, 0, 3.0);
   cust.forEach((c, i) => {
     c.stool.visible = i < SEATS;
     c.stool.position.set(c.home.x, -0.2, c.home.z);
@@ -300,7 +337,7 @@ function layout() {
   const fit = () => {
     document.documentElement.style.setProperty('--cell', cell + 'px');
     HUD_BOTTOM = $('hud').getBoundingClientRect().bottom;
-    const bubbleH = Math.round(cell * 1.4 + 30) * (twoRows() ? 2 : 1) + (twoRows() ? 6 : 0);
+    const bubbleH = narrow() ? Math.round(cell * 1.4 * 2 + 34) : Math.round(cell * 1.4 + 30);
     const tutEl = $('tut');
     const tutH = tutEl.classList.contains('hidden') ? 0 : tutEl.offsetHeight + 12;
     document.documentElement.style.setProperty('--tutH', tutH + 'px');
@@ -313,10 +350,9 @@ function layout() {
     // Customers stand closer on screen than w / 3 when the board doesn't
     // fill the width: size a two-dish bubble to the real gap between them.
     camera.updateMatrixWorld();
-    const far = twoRows() ? 2 : 1; // neighbours in the same bubble row
-    const gap = toScreen(_v.copy(cust[far].home)).x - toScreen(_v.copy(cust[0].home)).x;
-    const fitCell = Math.max(26, Math.floor((gap - 22) / 2));
-    if (fitCell < cell) { cell = fitCell; fit(); }
+    const gap = toScreen(_v.copy(cust[1].home)).x - toScreen(_v.copy(cust[0].home)).x;
+    const fitCell = narrow() ? Math.max(26, Math.min(64, Math.floor(gap - 18))) : Math.max(26, Math.floor((gap - 22) / 2));
+    if (fitCell < cell || narrow()) { cell = fitCell; fit(); }
   } else if (SEATS > 3) {
     camera.updateMatrixWorld();
     const gapY = toScreen(_v.copy(cust[2].home).setY(1.35)).y - toScreen(_v.copy(cust[0].home).setY(1.35)).y;
@@ -462,9 +498,9 @@ function setCustomerLook(i, look) {
   const c = cust[i];
   if (c.look === look && c.mesh) return;
   if (c.mesh) c.holder.remove(c.mesh);
-  c.mesh = new THREE.Mesh(CUST_GEOS[look % CUSTOMER_LOOKS], sceneryMat);
+  c.mesh = new THREE.Mesh(look === DELIVERY_LOOK ? RIDER_GEO : CUST_GEOS[look % CUSTOMER_LOOKS], sceneryMat);
   c.mesh.castShadow = true;
-  c.mesh.scale.setScalar(1.1);
+  c.mesh.scale.setScalar(SEATS > 3 && i !== DELIVERY ? 0.95 : 1.1);
   c.holder.add(c.mesh);
   c.look = look;
 }
@@ -473,7 +509,7 @@ function updateCustomers(dt, now) {
   if (!S) return;
   for (let i = 0; i < MAXC; i++) {
     const c = cust[i];
-    const o = ST_CUST + i * 8;
+    const o = ST_CUST + i * CS;
     const active = S[o] === 1;
     if (active && (c.anim === 'gone' || c.anim === 'out')) {
       setCustomerLook(i, S[o + 1]);
@@ -533,8 +569,31 @@ function updateCustomers(dt, now) {
 // Keep the order bubbles apart: never on top of each other, never past
 // the screen edges, shrunk a little if they can't all fit. Phones lay them
 // out in a row (two staggered rows with 4-5 seats), PCs in a column.
+// The delivery rider's bubble floats above the rider, kept on screen.
+function placeDeliveryBubble() {
+  const c = cust[DELIVERY];
+  if (!c.bShow) return;
+  if (portrait) {
+    // Phones: beside the rider, under the board, so it never covers cells.
+    const h = c.holder.position;
+    const p = toScreen(_v.set(h.x + 0.75, 0.9, h.z));
+    const room = toScreen(_v.set(trash.position.x - 0.9, 0.9, trash.position.z)).x - p.x;
+    const k = Math.max(0.55, Math.min(1, room / c.bw));
+    const y = Math.min(p.y, VIEW.y + VIEW.h - c.bh * k / 2 - 4);
+    c.bubble.style.transformOrigin = '0 50%';
+    c.bubble.style.transform = `translate(${p.x}px, ${y}px) translate(0, -50%) scale(${k})`;
+    return;
+  }
+  const half = c.bw / 2;
+  const x = Math.min(Math.max(c.bx, VIEW.x + half + 2), VIEW.x + VIEW.w - half - 2);
+  const y = Math.max(c.by, HUD_BOTTOM + 4 + c.bh);
+  c.bubble.style.transformOrigin = '50% 100%';
+  c.bubble.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+}
+
 function placeBubbles() {
-  const shown = cust.filter((c) => c.bShow);
+  placeDeliveryBubble();
+  const shown = cust.filter((c) => c.bShow && c.slot !== DELIVERY);
   if (!shown.length) return;
   const gap = 4;
   if (!portrait) {
@@ -562,7 +621,7 @@ function placeBubbles() {
     });
     return;
   }
-  const rows = twoRows() ? [shown.filter((c) => c.slot % 2 === 0), shown.filter((c) => c.slot % 2 === 1)] : [shown];
+  const rows = [shown];
   const left = VIEW.x + 2, right = VIEW.x + VIEW.w - 2;
   let k = 1;
   for (const row of rows) {
@@ -602,17 +661,17 @@ function updateBubble(i, active) {
   b.classList.toggle('hidden', !show);
   c.bShow = show;
   if (!show) return;
-  const o = ST_CUST + i * 8;
-  const key = `${S[o + 2]},${S[o + 3]},${S[o + 4]},${S[o + 5]},${getLang()}`;
+  const o = ST_CUST + i * CS;
+  const key = `${S.slice(o + CW, o + CP).join(',')},${getLang()}`;
   if (key !== c.wantsKey) {
     c.wantsKey = key;
     const w = b.querySelector('.wants');
     w.innerHTML = '';
-    for (let j = 0; j < 2; j++) {
-      const k = S[o + 2 + j];
+    for (let j = 0; j < 3; j++) {
+      const k = S[o + CW + j];
       if (k < 0) continue;
       const d = document.createElement('div');
-      d.className = 'want' + (S[o + 4 + j] ? ' done' : '') + (found.has(k) ? ' known' : '');
+      d.className = 'want' + (S[o + CD + j] ? ' done' : '') + (found.has(k) ? ' known' : '');
       const img = new Image();
       img.src = THUMBS[k];
       img.alt = ITEM_NAMES[k][getLang()];
@@ -631,19 +690,22 @@ function updateBubble(i, active) {
       w.appendChild(d);
     }
   }
-  const frac = S[o + 7] ? S[o + 6] / S[o + 7] : 0;
+  const frac = S[o + CPM] ? S[o + CP] / S[o + CPM] : 0;
   const fill = b.querySelector('.fill');
   fill.style.width = (frac * 100).toFixed(1) + '%';
   fill.style.background = frac > 0.5 ? '#4cd964' : frac > 0.25 ? '#ffcc00' : '#ff3b30';
   b.classList.toggle('hurry', frac < 0.25);
-  b.classList.toggle('side', !portrait);
+  b.classList.toggle('side', !portrait && i !== DELIVERY);
+  b.classList.toggle('narrow', narrow() && i !== DELIVERY);
+  b.classList.toggle('delivery', i === DELIVERY);
+  b.classList.toggle('beside', i === DELIVERY && portrait);
   if (portrait) {
     const p = toScreen(custHeadWorld(i, _v));
     c.bx = p.x; c.by = p.y; c.slot = i;
     c.bw = b.offsetWidth || 0; c.bh = b.offsetHeight || 0;
   } else {
     const h = cust[i].holder.position;
-    const p = toScreen(_v.set(h.x - 0.75, 1.35 + h.y, h.z));
+    const p = i === DELIVERY ? toScreen(custHeadWorld(i, _v)) : toScreen(_v.set(h.x - 0.75, 1.35 + h.y, h.z));
     c.bx = p.x; c.by = p.y; c.slot = i;
     c.bw = b.offsetWidth || 0; c.bh = b.offsetHeight || 0;
   }
@@ -766,7 +828,7 @@ function pump() {
         cc.wantsKey = '';
         const pos = custHeadWorld(a, new THREE.Vector3());
         if (b) { floatText(pos, `+${c} 🪙`, 'coin'); sfx.coins(); burst(pos.clone().setY(1.5), 20); }
-        else { floatText(pos, '😠', 'angry'); sfx.angry(); playMad(); if (gameMode !== 2) toast(t('lostHeart')); }
+        else { floatText(pos, '😠', 'angry'); sfx.angry(); playMad(); if (a === DELIVERY) toast(t('riderMissed')); else if (gameMode !== 2) toast(t('lostHeart')); }
         break;
       }
       case EV.DAY:
@@ -826,7 +888,7 @@ function cellAt(p) {
 
 function customerAt(ev) {
   for (let i = 0; i < MAXC; i++) {
-    if (!S || S[ST_CUST + i * 8] !== 1 || cust[i].anim === 'out' || cust[i].anim === 'gone') continue;
+    if (!S || S[ST_CUST + i * CS] !== 1 || cust[i].anim === 'out' || cust[i].anim === 'gone') continue;
     const r = cust[i].bubble.getBoundingClientRect();
     if (ev.clientX >= r.left - 12 && ev.clientX <= r.right + 12 && ev.clientY >= r.top - 12 && ev.clientY <= r.bottom + 12) return i;
     const head = toScreen(_v.set(cust[i].home.x, 1.1, cust[i].home.z));
@@ -987,11 +1049,11 @@ function updateMarks(now) {
     // Customer orders: the dish itself, and the ingredients of known recipes.
     const ready = new Set(), parts = new Set();
     for (let i = 0; i < MAXC; i++) {
-      const o = ST_CUST + i * 8;
+      const o = ST_CUST + i * CS;
       if (S[o] !== 1) continue;
-      for (let j = 0; j < 2; j++) {
-        const w = S[o + 2 + j];
-        if (w < 0 || S[o + 4 + j]) continue;
+      for (let j = 0; j < 3; j++) {
+        const w = S[o + CW + j];
+        if (w < 0 || S[o + CD + j]) continue;
         ready.add(w);
         // Ingredients of the dish, and what those are made of (2 levels).
         for (const [a, b] of SOURCES[w]) {
@@ -1041,6 +1103,7 @@ function setMode(m) {
   mode = m;
   document.body.dataset.mode = m;
   $('store').classList.add('hidden');
+  $('decor').classList.add('hidden');
   X.gm_set_paused(m === 'play' ? 0 : 1);
   $('menu').classList.toggle('hidden', m !== 'menu');
   $('pause').classList.toggle('hidden', m !== 'pause');
@@ -1178,13 +1241,13 @@ function recipeRows(k, out, seen, depth = 0) {
 }
 let recipeReturnPaused = false;
 function openRecipe(slot) {
-  if (!S || S[ST_CUST + slot * 8] !== 1) return;
+  if (!S || S[ST_CUST + slot * CS] !== 1) return;
   const lang = getLang();
   const body = $('recipe-body');
   body.innerHTML = '';
   const icon = (k) => `<div class="bk-item"><img src="${THUMBS[k]}" alt="" draggable="false"><span>${ITEM_NAMES[k][lang]}</span></div>`;
-  for (let j = 0; j < 2; j++) {
-    const w = S[ST_CUST + slot * 8 + 2 + j];
+  for (let j = 0; j < 3; j++) {
+    const w = S[ST_CUST + slot * CS + CW + j];
     if (w < 0) continue;
     const h = document.createElement('h3');
     h.textContent = ITEM_NAMES[w][lang];
@@ -1246,6 +1309,82 @@ function buildStore() {
     el.append(img, name, b);
     list.appendChild(el);
   });
+  // Delivery: unlock once per game, then call a rider (one at a time).
+  const dp = X.gm_delivery_prices();
+  const unlockCost = dp & 0xffff, callCost = dp >>> 16;
+  const st = S[15];
+  const el = document.createElement('div');
+  el.className = 'st wide';
+  const ic = document.createElement('span'); ic.className = 'ic'; ic.textContent = '🛵';
+  const mid = document.createElement('div');
+  const h = document.createElement('span'); h.textContent = t('delivery');
+  const p = document.createElement('p'); p.textContent = st === 2 ? t('riderWaiting') : t('deliveryTip');
+  mid.append(h, p);
+  const b = document.createElement('button');
+  const cost = st === 0 ? unlockCost : callCost;
+  b.textContent = st === 2 ? '⏳' : `${t(st === 0 ? 'unlock' : 'callRider')} ${cost ? '🪙 ' + cost : t('free')}`;
+  b.disabled = st === 2 || cost > S[0];
+  b.addEventListener('click', () => {
+    unlockAudio();
+    const r = st === 0 ? X.gm_unlock_delivery() : X.gm_call_delivery();
+    if (r === 0) { sfx.coins(); pump(); updateHud(); if (st !== 0) { closeStore(); return; } buildStore(); }
+    else { sfx.fail(); toast(t('poor'), 1400); }
+  });
+  el.append(ic, mid, b);
+  list.appendChild(el);
+}
+
+// ---------------------------------------------------------------------------
+// Decor menu: buy café styles with coins (kept forever on this device).
+
+let decorReturn = 'menu';
+function openDecor() {
+  decorReturn = mode;
+  if (mode === 'play') X.gm_set_paused(1);
+  buildDecor();
+  $('decor').classList.remove('hidden');
+}
+function buildDecor() {
+  readState();
+  const inGame = mode === 'play' || mode === 'pause' || mode === 'shop';
+  const coins = inGame ? S[0] : 0;
+  $('decor-coins').textContent = String(coins);
+  $('decor-sub').textContent = gameMode === 2 && inGame ? t('decorFree') : inGame ? t('decorSub') : t('decorMenu');
+  const list = $('decor-list');
+  list.innerHTML = '';
+  THEMES.forEach((T, i) => {
+    const el = document.createElement('div');
+    el.className = 'th' + (i === THEME ? ' on' : '');
+    const sw = document.createElement('div'); sw.className = 'sw';
+    for (const c of [T.wall, T.awning[0], T.awning[1], T.body, T.floor[1], T.floor[2]]) {
+      const k = document.createElement('i'); k.style.background = c; sw.appendChild(k);
+    }
+    const name = document.createElement('span'); name.textContent = t('th' + i);
+    const b = document.createElement('button');
+    const owned = ownedThemes.has(i) || (gameMode === 2 && inGame);
+    const price = T.price;
+    b.textContent = i === THEME ? t('inUse') : owned ? t('use') : `🪙 ${price}`;
+    b.disabled = i === THEME || (!owned && (!inGame || coins < price));
+    b.addEventListener('click', () => {
+      unlockAudio();
+      if (!owned) {
+        if (!X.gm_spend(price)) { sfx.fail(); toast(t('poor'), 1400); return; }
+        ownedThemes.add(i);
+        localStorage.setItem('gm_themes', JSON.stringify([...ownedThemes]));
+        sfx.coins();
+        updateHud();
+      }
+      setTheme(i);
+      buildDecor();
+      if (mode === 'shop') buildShop();
+    });
+    el.append(sw, name, b);
+    list.appendChild(el);
+  });
+}
+function closeDecor() {
+  $('decor').classList.add('hidden');
+  if (decorReturn === 'play' && mode === 'play') X.gm_set_paused(0);
 }
 function closeStore() {
   $('store').classList.add('hidden');
@@ -1284,6 +1423,7 @@ function applyTexts() {
   $('ver').textContent = 'v __BUILD__';
   if (mode === 'shop') buildShop();
   if (!$('store').classList.contains('hidden')) buildStore();
+  if (!$('decor').classList.contains('hidden')) buildDecor();
 }
 
 function toggleLang() { setLang(getLang() === 'es' ? 'en' : 'es'); applyTexts(); }
@@ -1298,6 +1438,10 @@ on('m-lang', toggleLang);
 on('lang', toggleLang);
 on('book-btn', openBook);
 on('store-btn', openStore);
+on('m-decor', openDecor);
+on('p-decor', openDecor);
+on('shop-decor', openDecor);
+on('decor-close', closeDecor);
 on('store-close', closeStore);
 on('book-close', closeBook);
 on('recipe-close', closeRecipe);
@@ -1322,7 +1466,8 @@ document.addEventListener('visibilitychange', () => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (!$('store').classList.contains('hidden')) closeStore();
+    if (!$('decor').classList.contains('hidden')) closeDecor();
+    else if (!$('store').classList.contains('hidden')) closeStore();
     else if (!$('recipe').classList.contains('hidden')) closeRecipe();
     else if (!$('book').classList.contains('hidden')) closeBook();
     else if (mode === 'play') setMode('pause');
